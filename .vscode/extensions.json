@@ -1,0 +1,16 @@
+// Extensions VS Code offers when the folder opens. The devcontainer installs
+// the same set (minus PowerShell, which needs pwsh) on its own.
+{
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "tamasfe.even-better-toml",
+    "vadimcn.vscode-lldb",
+    "anthropic.claude-code",
+    "editorconfig.editorconfig",
+    "nefrob.vscode-just-syntax",
+    "timonwong.shellcheck",
+    "ms-vscode.powershell",
+    "github.vscode-github-actions",
+    "ms-vscode-remote.remote-containers"
+  ]
+}

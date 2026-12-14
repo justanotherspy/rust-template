@@ -1,0 +1,58 @@
+name: Dependency review
+
+# Fails a pull request that adds a dependency with a known vulnerability of
+# any severity, or a crate under a licence deny.toml does not allow. It reads
+# the change from GitHub's dependency graph (Cargo.lock, and the actions the
+# workflows use), so the dependency graph must be on: scripts/repo-settings.sh
+# turns it on, and until then this job fails. cargo-deny in `just ci` checks
+# the same policy from the lockfile itself; this adds GitHub's advisory
+# database and a per-pull-request summary on the run page.
+#
+# A private repository needs GitHub Code Security for dependency review; set
+# the repository variable CODE_SECURITY to `true` once it has it, and the job
+# runs there too.
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Nothing here needs the Actions cache, so no job may read or write it.
+cache-mode: none
+
+jobs:
+  review:
+    name: dependency review
+    if: ${{ !github.event.repository.private || vars.CODE_SECURITY == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # compare the base and head dependency graphs
+    # No checkout: the action reads the dependency graph through the API, and
+    # its whole configuration is inline.
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          # The graph reads Cargo.lock, which does not say which crates are
+          # dev-dependencies, so their scope can come through as unknown; and
+          # a dev-dependency's build script runs on every developer's machine
+          # anyway. Fail on every scope.
+          fail-on-scopes: runtime, development, unknown
+          # The same list as deny.toml's [licenses] allow: change both.
+          allow-licenses: >-
+            Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause,
+            BSD-3-Clause, ISC, MIT, Unicode-3.0, Zlib
+          # The licence policy is for code that ships in the binary. These
+          # actions only run in CI, under licences the policy leaves out
+          # (rust-cache LGPL-3.0, trufflehog AGPL-3.0); exempt each new one
+          # by name, deliberately.
+          allow-dependencies-licenses: >-
+            pkg:githubactions/Swatinem/rust-cache,
+            pkg:githubactions/trufflesecurity/trufflehog
+          # A comment would need pull-requests: write; the summary is on the
+          # run page instead.
+          comment-summary-in-pr: never

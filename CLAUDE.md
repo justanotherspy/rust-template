@@ -1,8 +1,9 @@
-# CLAUDE.md — working rules for rust-template
+# CLAUDE.md: working rules for rust-template
 
 rust-template is a Rust command-line tool. This file is the durable memory of
 *how to work on this codebase*: read it before changing anything. `README.md`
-is what a user needs; `CHANGELOG.md` is what changed for them.
+is what a user needs; `CHANGELOG.md` is what changed for them. Rules for one
+kind of file live in `.claude/rules/` and load when Claude works on it.
 
 <!-- TEMPLATE:START -->
 ## This repository is the template
@@ -11,50 +12,80 @@ is what a user needs; `CHANGELOG.md` is what changed for them.
 generated from it is renamed by `.github/workflows/template-cleanup.yml`,
 which rewrites `justanotherspy/rust-template`, `rust-template`,
 `rust_template` and `RUST_TEMPLATE` in every text file **outside
-`.github/workflows/`** (an Actions token may not push workflow changes) and
-deletes the `TEMPLATE:START`/`TEMPLATE:END` blocks. So, when editing the
+`.github/workflows/`** (an Actions token may not push workflow changes),
+hidden directories such as `.claude/`, `.cargo/` and `.devcontainer/`
+included, points `CODEOWNERS` at the new owner, and deletes every block
+between the `TEMPLATE:START` and `TEMPLATE:END` markers. So, when editing the
 template:
 
 - **Nothing under `.github/workflows/` may name the project.** Workflows read
-  the binary name from `Cargo.toml` and the tap identity from
+  the binary and cask name from `Cargo.toml` and the tap identity from
   `github.event.repository.name`. The only exceptions are the two guards that
-  compare against the template itself (`release.yml`'s `verify` and the
-  cleanup job), which must keep naming it.
+  compare against the template itself: `release.yml`'s `verify` job (which
+  skips itself here) and the cleanup job (its `if` and `TEMPLATE_FULL`).
 - **Every name a generated repository needs changed is spelled one of those
-  four ways**, so the rewrite reaches it (the env prefix `RUST_TEMPLATE_NAME`,
-  `env!("CARGO_BIN_EXE_rust-template")`, the issue templates). A new file
-  path that carries the name would need a `git mv` step in the cleanup; avoid
-  one (the cask template is `cask.rb.tmpl` for that reason).
+  four ways**, so the rewrite reaches it: `Cargo.toml`, the code and tests
+  (`rust_template::`, the env prefix `RUST_TEMPLATE_NAME`,
+  `env!("CARGO_BIN_EXE_rust-template")`), `bacon.toml` and the justfile's
+  `bench` recipe, the dev container's `name`, the issue forms, and every doc
+  that names the project or its URLs.
+- **No file path may carry the name**: the cleanup has no `git mv` step (the
+  cask template is `cask.rb.tmpl` for that reason).
 - **Template-only prose goes between the markers**, one block per spot, the
-  markers on lines of their own.
-- The template never releases: `release.yml` skips itself here.
+  markers on lines of their own, written as HTML comments. Never write a
+  marker's full comment text anywhere else: the cleanup deletes from any line
+  that contains the start marker to the next line that contains the end one.
+- **Settings are not copied.** A generated repository gets its rulesets
+  (`.github/rulesets/*.json`), release environment and security settings from
+  `scripts/repo-settings.sh`, run once by an admin; the cleanup pull request's
+  checklist points at it, at `docs/releasing.md` ("One-time repository
+  state") and at `docs/dev-station.md` (Dev Drive, WSL), so keep those
+  sections.
+- The template never releases: `release.yml`'s `verify` job skips itself
+  here, and every other release job needs it.
 <!-- TEMPLATE:END -->
 
 ## Documents (which file owns what)
 
 | file | owns |
 |---|---|
-| `CLAUDE.md` | how to build this project: protocol, toolchain, style, release |
-| `README.md` | install, usage, development, releasing, for a human |
+| `CLAUDE.md` | how to work here: protocol, toolchain, commands, security invariants |
+| `.claude/rules/*.md` | rules for one kind of file, loaded with it (list below) |
+| `README.md` | install, usage and development, for a human |
 | `CHANGELOG.md` | user-visible changes per release; a release's section is its tag message and release notes |
-| `CONTRIBUTING.md`, `SECURITY.md` | contributor workflow; vulnerability reporting and hardening |
+| `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md` | contributor workflow, conduct, where to ask for help |
+| `SECURITY.md` | supported versions, private vulnerability reporting, the hardening in place |
+| `docs/security.md` | the threat model: what is protected, from what, by which file, and what was not done |
 | `docs/rust-practices.md` | why each tool, lint, crate and pattern is here, citing the namtao.com write-ups it follows |
+| `docs/dev-station.md` | setting up macOS, Linux, WSL, native Windows, the dev container, Claude Code on the web, devenv |
+| `docs/claude-code.md` | what `.claude/` configures (permissions, sandbox, hook, rules, skills, agent, plugins) and where it does not apply |
+| `justfile` | every developer and CI task; `just` lists them |
 | `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `.config/nextest.toml`, `deny.toml` | toolchain, formatting, lint, test runner and supply-chain policy |
-| `bacon.toml`, `.githooks/pre-commit`, `devenv.nix`, `devenv.yaml` | the inner loop: watch jobs (`make watch`), the opt-in commit hook (`make hooks`), the optional Nix environment |
-| `benches/` | criterion benchmarks (`make bench`) |
-| `scripts/setup.sh` | installs the prerequisites on any host (`make setup`) |
-| `scripts/ci.sh` | the local CI gate (`make ci`) |
-| `scripts/changelog-section.sh`, `scripts/render-cask.sh`, `.github/homebrew/cask.rb.tmpl`, `.github/workflows/release.yml` | the release pipeline (§ Release process) |
-| `.claude/settings.json`, `.claude/hooks/session-start.sh`, `.claude/skills/rust-lsp/` | Claude Code: plugins, permissions, the web-session setup hook, rust-analyzer |
+| `.cargo/config.toml` | the only place for rustflags: the static CRT and Control Flow Guard on Windows |
+| `scripts/setup.sh`, `scripts/setup.ps1` | install and update the toolchain and tools (macOS, Linux, WSL, containers, cloud; native Windows), every download pinned and sha256-checked |
+| `scripts/lint-powershell.ps1`, `PSScriptAnalyzerSettings.psd1` | PSScriptAnalyzer over `scripts/*.ps1`, checked against Windows PowerShell 5.1 |
+| `scripts/repo-settings.sh`, `.github/rulesets/*.json` | the GitHub settings files cannot carry: the `main`, `release tags` and `release tags locked` rulesets, the `release` environment, secret scanning, Actions policy, immutable releases |
+| `scripts/check-rulesets.sh` | fails when `ci.yml`'s job names and the ruleset's required checks drift apart |
+| `.github/workflows/release.yml`, `scripts/changelog-section.sh`, `scripts/release-check.sh`, `scripts/package-release.sh`, `scripts/render-cask.sh`, `.github/homebrew/cask.rb.tmpl`, `docs/releasing.md` | the release pipeline and its runbook |
+| `.github/workflows/*.yml` (the rest) | CI, CodeQL, dependency review, Scorecard, advisories, secret scan, zizmor, labels, the bootstrap smoke test, template cleanup |
+| `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/CODEOWNERS`, `.github/labels.yml` | issue forms, the PR template, the default reviewer, the label list |
+| `renovate.json` | dependency updates: the shared preset plus this repository's managers and rules |
+| `bacon.toml`, `.githooks/pre-commit`, `devenv.nix`, `devenv.yaml` | `just watch`, the opt-in commit hook (`just hooks`), the optional Nix environment |
+| `.devcontainer/`, `.vscode/` | the dev container (VS Code, Codespaces); shared editor settings and recommended extensions |
+| `benches/` | criterion benchmarks (`just bench`) |
+| `.claude/settings.json`, `.claude/hooks/session-start.sh` | permissions, the sandbox, plugins, and the hook that sets up Claude Code on the web sessions |
+| `.claude/skills/release/`, `.claude/skills/add-dependency/`, `.claude/skills/rust-lsp/` | `/release X.Y.Z`; the checklist before a new crate; rust-analyzer with clippy as its check |
+| `.claude/agents/security-reviewer.md` | a read-only subagent that reviews a diff for security problems |
 
 ## Session protocol
 
 1. Start from the latest `main` on a branch; `main` is protected (pull
-   requests only, signed commits, CI must pass). Merge only when the user
-   asks.
+   requests only, squash merges, signed commits, CI must pass). Merge only
+   when the user asks.
 2. Work in small commits (Conventional Commits: `feat:`, `fix:`, `docs:`,
-   `chore:`, …). Run `make check` before every commit; if a tool is missing,
-   `make setup` (idempotent). Never leave the tree red.
+   `chore:`, ...). Run `just check` before every commit; if a tool is
+   missing, `just setup` (idempotent), then `just doctor`. Never leave the
+   tree red.
 3. Every commit and tag is signed. If signing fails, stop and report it;
    never `--no-gpg-sign`.
 4. Push early and open the pull request as a draft. `shuck` (enabled in
@@ -63,8 +94,9 @@ template:
 5. For a user-visible change, add a line under `## Unreleased` in
    `CHANGELOG.md`, and update `README.md` when a user would need to know.
 6. For every real bug found, add a test that fails without the fix.
-7. Stop and ask when a decision is the user's: a new dependency, a
-   behaviour nothing specifies, a change of scope.
+7. Stop and ask when a decision is the user's: a new dependency (the
+   `add-dependency` skill), a behaviour nothing specifies, a change of scope,
+   or loosening a lint, a deny rule or a ruleset to make something pass.
 8. Use the rust-analyzer LSP tools (`.claude/skills/rust-lsp`) when
    available: diagnostics after edits, find-references before renaming or
    changing a signature.
@@ -72,175 +104,112 @@ template:
 ## Toolchain
 
 - **Rolling nightly** via `rust-toolchain.toml` (with `rustfmt`, `clippy`,
-  `rust-analyzer`, `rust-src`). `make setup` installs it and updates it to
-  the latest nightly, plus `cargo-nextest` and `shellcheck`;
-  `make setup-all` adds `cargo-deny`, `actionlint`, `cargo-shear`, `bacon`
-  and `watchexec`.
-- Nightly is what lets `rustfmt.toml` use `imports_granularity` and
-  `group_imports`, and what clippy's newest `nursery` lints need. The code
-  itself uses no `#![feature]`; keep it that way unless the user agrees, so
-  `cargo install --git` works on stable too.
+  `rust-analyzer`, `rust-src`). `just setup` installs it and updates it to
+  the latest nightly. Nightly is for rustfmt's `imports_granularity` and
+  `group_imports` and clippy's newest `nursery` lints, not for the code: no
+  `#![feature]` (`.claude/rules/rust.md`), so `cargo install --git` and the
+  `stable` CI job keep working on stable.
 - **CI installs a fresh nightly; a session's may be days older**, so
-  `make check` can pass on code CI rejects. When CI is red on a lint and the
-  tree is green here, `rustup update nightly` first, then reproduce with one
-  `cargo clippy --all-targets`.
+  `just check` can pass on code CI rejects. When CI is red on a lint and the
+  tree is green here, `rustup update nightly` first, then reproduce with
+  `just clippy`.
 - When a new nightly breaks the build, pin `channel = "nightly-YYYY-MM-DD"`
   to the last good date, say so here, and unpin once it is fixed upstream.
-  The weekly scheduled CI run exists to catch this before a pull request
-  does.
-- Edition 2024. `cargo nextest run` for tests (`cargo test` runs the same
-  suites without nextest's grouping), `cargo test --doc` for doctests.
+  The weekly CI run exists to catch that before a pull request does.
+- Edition 2024, no `rust-version` (`.claude/rules/rust.md` says why).
 
 ## Commands
 
+Before `just` exists on a machine: `scripts/setup.sh`, or on native Windows
+`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`
+(`docs/dev-station.md`). Then:
+
 ```
-make setup      # nightly toolchain + cargo-nextest + shellcheck (setup-all: + cargo-deny, actionlint, cargo-shear, bacon, watchexec)
-make check      # fmt --check + clippy -D warnings + nextest + doctests
-make ci         # scripts/ci.sh: check + shellcheck + rustdoc -D warnings + cargo-deny + cargo-shear + actionlint
-make lint | fmt | test | doc | deny | shear | bench | outdated | build | release | run ARGS=… | install | clean
-make watch      # bacon: strict clippy on every save (humans; not for agents, it never exits)
-make hooks      # opt in to .githooks/pre-commit (fmt --check + clippy)
+just                     # list the recipes
+just check               # fmt --check, strict clippy, nextest, doctests: before every commit
+just ci                  # check + rustdoc, shellcheck, PSScriptAnalyzer and audit: the linux CI job
+just lint | audit        # fmt --check + clippy (the pre-commit hook) | cargo-deny, cargo-shear, actionlint, zizmor
+just fmt | fmt-check | clippy | test [args] | doctest | docs | coverage [args] | bench [args]
+just deny | shear | outdated | actionlint | zizmor | lint-shell | lint-powershell
+just build | build-release | run [args] | install | clean
+just setup [--all]       # install or update the toolchain and tools (Windows: just setup -All)
+just doctor              # report the tools; exits 1 when one that check or ci needs is missing
+just hooks               # opt in to .githooks/pre-commit
+just watch               # bacon on every save: for humans, it never exits
+just release-check X.Y.Z | tag X.Y.Z   # maintainers, macOS, Linux or WSL only
+just check-rulesets      # ci.yml's job names match the main ruleset's required checks
 ```
 
-CI (`.github/workflows/ci.yml`) runs `scripts/ci.sh` on Linux, `make check`
-on macOS, cargo-deny, cargo-shear and actionlint as their own jobs, on every
-pull request, push to `main`, and weekly. `zizmor.yml` audits the workflows
-and `secret-scan.yml` runs TruffleHog. **Every action is pinned to a full commit
-SHA** with a `# vX.Y.Z` comment (Renovate bumps both); never a floating tag
-or branch. A checkout that does not push sets `persist-credentials: false`.
+The required checks are four `ci.yml` jobs: `linux (nightly)` (`just ci`),
+`macos (nightly)` (`just check`), `windows (nightly)` (`just check` and
+`just lint-powershell`) and `stable` (`cargo +stable test`).
 
-## Style: strict lints, never panic
+## Rules by area
 
-`Cargo.toml` denies `clippy::pedantic`, `clippy::nursery` and every panic
-path (`unwrap_used`, `expect_used`, `indexing_slicing`,
-`arithmetic_side_effects`, `unreachable`, `unimplemented`,
-`unchecked_time_subtraction`, `todo`, `string_slice`, `panic_in_result_fn`,
-`panic`, `exit`, `as_conversions`), plus `dbg_macro`, `print_stdout` and
-`print_stderr`. `unsafe_code` is forbidden. `clippy.toml` allows
-unwrap/expect/panic/indexing in unit tests only.
+- `.claude/rules/rust.md` (`src/`, `tests/`, `benches/`, `Cargo.toml`, `clippy.toml`, `rustfmt.toml`, `deny.toml`): strict lints and no panics, comments and docs, the crate table.
+- `.claude/rules/github-workflows.md` (`.github/`): pinning, token permissions, injection, caches, required checks, rulesets.
+- `.claude/rules/scripts.md` (`scripts/`, `.githooks/`, `.claude/hooks/`, `.devcontainer/`, `justfile`): portable bash, PowerShell 5.1, pinned downloads, recipe and hook conventions.
+- `.claude/rules/release.md` (`CHANGELOG.md`, `release.yml`, `.github/homebrew/`, the release scripts): the changelog heading, the workflow's contract, the declarative cask.
 
-- Never `unwrap()`/`expect()` outside `#[cfg(test)]`: use `?`, `unwrap_or`,
-  `map_or`, `ok_or_else`, `let … else`.
-- Never index: `v[i]` → `v.get(i)`; never slice a string by byte range.
-- Never `as`: `u32::from(x)`, `usize::try_from(x)?`, `f64::from(x)`.
-- Arithmetic on non-constant operands is `checked_*`, `saturating_*` or
-  `wrapping_*`.
-- Output goes through a `&mut impl Write` handed down from `main`, never
-  `println!`, so every command is testable in-process (see `cli::run`).
-- `main` returns `color_eyre::Result<ExitCode>`; errors carry context
-  (`.wrap_err(…)`). A usage error exits 2 (clap's convention).
-- `#[allow(clippy::…)]` only on the item that needs it, with a one-line
-  justification comment above it. Integration tests under `tests/` are not
-  `#[cfg(test)]`, so they carry a crate-level `#![allow(…)]` with that
-  comment.
-- Prefer combinators and data-in/data-out functions; keep I/O at the edge
-  (`main.rs`, `cli.rs`) and logic in pure modules. Iterator pipelines over
-  index loops: they satisfy `indexing_slicing` by construction and become
-  parallel with rayon's `.par_iter()`.
-- Parse, don't validate: clap turns arguments into typed values in
-  `cli.rs`; the logic below never re-checks strings.
-- When a value has states with different valid operations, encode the
-  state in the type (typestate: a `PhantomData<S>` parameter, one `impl`
-  per state, transitions consume `self`) instead of checking at run time.
-- Bounds inline when short; a `where` clause when there are several or
-  they name associated types.
-- Rationale and sources for all of the above: `docs/rust-practices.md`.
-- Shell scripts pass `shellcheck` and stay portable across GNU and BSD
-  userlands (the macOS runner has no GNU sed/awk extensions, and no
-  `sha256sum`: use `shasum -a 256`).
+## Security invariants
 
-## Comments and documentation
+The ones a change most often breaks; `docs/security.md` says what each one
+defends against.
 
-- Every file has a `//!` module doc saying what it owns; every `pub` item a
-  `///` doc (`missing_docs` enforces it). Docs say *what* and *why*, follow
-  rustdoc conventions (`# Errors`, `# Panics`, intra-doc links), and keep the
-  first paragraph short (clippy checks it).
-- Inline `//` comments are for the non-obvious only: an invariant, a
-  workaround, a subtle ordering. No narration, no "changed X" notes, no
-  commented-out code.
-
-## Crates
-
-The chosen crate for each job; do not add an alternative, and ask before
-adding any new dependency.
-
-| crate | job |
-|---|---|
-| clap (derive, env) | argument parsing |
-| color-eyre | error type (`Result`, `eyre!`, `.wrap_err()`) and error reports; installed once in `main` |
-| serde + serde_json / toml | JSON / TOML, when needed |
-| jiff | date and time, when needed (not chrono) |
-| rayon | data parallelism, when needed (not tokio for CPU work) |
-| itertools | iterator adaptors beyond std, when needed |
-| thiserror | typed errors in a public library API, when needed (applications stay on color-eyre) |
-| criterion (dev) | benchmarks in `benches/`, each a `[[bench]]` with `harness = false` |
-| tempfile (dev) | temporary directories in tests |
-
-`docs/rust-practices.md` lists the go-to crates for other kinds of project
-(reqwest, sqlx, utoipa, command-run, leptos, dioxus); they are still new
-dependencies, so ask first. `cargo-shear` (CI) fails on a declared
-dependency no code uses.
-
-`cargo deny check` enforces licences (`deny.toml`'s allow-list), RustSec
-advisories and crates.io as the only source. A new licence goes on the list
-deliberately; an advisory is ignored only with its id and a reason.
-
-## Release process
-
-A release is a signed `vX.Y.Z` tag on `main`. `.github/workflows/release.yml`
-does the rest and stops once, before the Homebrew cask is published, for the
-maintainer's approval.
-
-1. **Release PR** (`release/X.Y.Z`): bump `version` in `Cargo.toml`
-   (`make check` updates `Cargo.lock`), rename `## Unreleased` in
-   `CHANGELOG.md` to `## X.Y.Z — YYYY-MM-DD`, merge.
-2. **Tag** the merged commit; the tag message is the changelog section:
-   ```
-   git switch main && git pull
-   scripts/changelog-section.sh X.Y.Z | git tag -s vX.Y.Z -F -
-   git push origin vX.Y.Z
-   ```
-3. **The workflow**: `verify` (the tag names the crate version, sits on
-   `main`, has its changelog section, no `## Unreleased` left; the `release`
-   environment exists with a required reviewer) → `release` (a GitHub
-   pre-release, notes from the changelog) → `build` (`<name>-<target>.tar.gz`
-   plus `.sha256` for x86_64/aarch64 Linux and macOS, no build cache) →
-   `render` (`scripts/render-cask.sh` fills `.github/homebrew/cask.rb.tmpl`,
-   prints it, `brew fetch`-checks it, keeps it as the `cask` artifact) →
-   **`publish` waits in the `release` environment for approval**, then pushes
-   `Casks/<name>.rb` to `justanotherspy/homebrew-tap` with a short-lived
-   octo-sts token → `promote` marks the release *Latest*.
-   A failed job or rejected approval leaves a pre-release with binaries and
-   no cask. Re-run failed jobs only for a settings or transient failure;
-   anything needing a code change is a new version (a tag is never moved).
-4. **Repository state** the workflow needs (settings, not files; a template
-   cannot carry them): the `release` environment with a required reviewer,
-   deployments limited to `v*` tags; a tag ruleset on `v*` with required
-   signatures; and in the tap, `.github/chainguard/<repo>.sts.yaml` trusting
-   `repo:justanotherspy/<repo>:environment:release` with `contents: write`.
-
-**The cask template is declarative, not Ruby.** `postflight_steps` (not a
-`postflight` block) takes a fixed vocabulary: `run`, not `system_command`;
-`on_macos`, not `if OS.mac?`. Ruby interpolation does not run inside it, so
-the staged binary is `"{{staged_path}}/<name>"`, a Homebrew install-step
-token. `url … verified:` is deprecated: use a bare `url`. Homebrew 7 raises
-on deprecated stanzas under `HOMEBREW_DEVELOPER`, so these are load-bearing.
-`brew fetch` only downloads and checksums; check the quarantine strip by hand
-at the first release's approval gate: download the `cask` artifact on a Mac,
-`brew install --cask ./<name>.rb`, then
-`xattr -p com.apple.quarantine "$(brew --prefix)/bin/<name>"` must say
-*No such xattr*.
+- Every GitHub Action is pinned to a full commit SHA with a `# vX.Y.Z`
+  comment; container images are pinned by digest.
+- `permissions: {}` at the workflow level, and each job grants only what it
+  needs, with a comment per permission.
+- `persist-credentials: false` on every checkout that does not push.
+- No `${{ }}` inside `run:`: pass values through `env:` and quote them.
+- No cache in `release.yml`, and no write token in a job that runs
+  `cargo build` or CodeQL's Rust extraction.
+- Never set `RUSTFLAGS`, in a workflow, a script or an instruction: it
+  replaces `.cargo/config.toml`'s rustflags, and the Windows builds silently
+  lose the static CRT and Control Flow Guard.
+- Every download is pinned and sha256-checked; never `curl | sh` or
+  `irm | iex`.
+- No new dependency (crate, action or tool) without asking.
+- Never read or commit secrets (`.env` files, `secrets/`, SSH, GPG, cloud,
+  cargo and `gh` credentials). The deny rules in `.claude/settings.json`
+  block reading them; do not weaken those rules, the sandbox settings or the
+  ask rules, and do not work around them.
 
 ## Claude Code setup
 
-- `.claude/settings.json` registers the `justanotherspy/claude-plugins`
-  marketplace and enables `shuck@justanotherspy` (a background monitor on
-  this branch's pull request: CI failures with their failing step logs,
-  review comments, stale action pins). Enable more from that marketplace
-  there, not per user.
-- `.claude/hooks/session-start.sh` runs `scripts/setup.sh` in Claude Code on
-  the web (`CLAUDE_CODE_REMOTE=true`) and does nothing elsewhere; it never
-  fails the session.
-- `.claude/skills/rust-lsp/` is a skills-directory plugin wiring
-  rust-analyzer (the toolchain component) into Claude Code with clippy as the
-  check command. Run `/reload-plugins` after editing it.
+`.claude/settings.json` denies reading secrets, `cargo publish` and its
+siblings, and force pushes; asks before tags, tag pushes (`--tags`,
+`--follow-tags`, a `vX.Y.Z` ref), releases, any unsandboxed command and
+`scripts/repo-settings.sh`; allows by exact name the `just` recipes that
+are safe to run unprompted (a recipe that takes arguments only without
+them; `watch`, `install`, `hooks`, `release-check` and `tag` are left out
+on purpose), and a new recipe gets a rule only if it writes nothing
+outside the tree and sets up nothing that runs later; and runs shell
+commands in a sandbox that writes only the tree (not the paths that run
+without anyone building: `.githooks/`, `.claude/hooks/`, `.claude/skills/`,
+`.vscode/`) and cargo's caches in `~/.cargo` (`registry`, `git`,
+`advisory-dbs` and its lock and cache files, never `~/.cargo` itself),
+and reaches only crates.io,
+static.rust-lang.org, github.com and its release download hosts. A
+`denyWrite` entry must name a path that exists (Linux puts a placeholder
+file at a missing one). The sandbox holds only the commands Claude runs:
+rust-analyzer (rust-lsp), hooks and later builds run tree code outside it.
+Its SessionStart hook runs `scripts/setup.sh` in Claude Code on the web
+sessions and nothing elsewhere. Hand diffs that touch `.github/`,
+`scripts/`, `.claude/`, `deny.toml` or dependencies to the
+`security-reviewer` agent. Enable more plugins from the `justanotherspy`
+marketplace in `.claude/settings.json`, not per user. `docs/claude-code.md`
+covers all of it, personal overrides, and what differs in cloud sessions
+(no sandbox, no allow rules, tag pushes refused).
+
+## Release process
+
+A release is a signed, annotated `vX.Y.Z` tag on `main`; `release.yml` builds
+six targets, attaches every asset to a draft, publishes it, and stops once,
+before the Homebrew cask is pushed, for the maintainer's approval. The release
+PR bumps `Cargo.toml` and dates the `## Unreleased` section; then
+`just release-check X.Y.Z` and `just tag X.Y.Z`. The maintainer pushes the
+tag and approves the cask; Claude never pushes a release tag, and a tag is
+never moved (a fix is a new version). `/release X.Y.Z` walks it,
+`.claude/rules/release.md` holds the rules and `docs/releasing.md` is the
+runbook.

@@ -1,0 +1,38 @@
+name: Labels
+
+# Keeps the repository's labels in step with .github/labels.yml, so the labels
+# the issue forms and Renovate apply always exist. Labels the file does not
+# list (made by hand, or by Renovate before they were added here) are left
+# alone.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/labels.yml
+      - .github/workflows/labeler.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+# Nothing here needs the Actions cache, so no job may read or write it.
+cache-mode: none
+
+jobs:
+  sync:
+    name: sync labels
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # read .github/labels.yml through the API
+      issues: write # create and update labels
+    # No checkout: the action reads the file at the workflow's commit through
+    # the API.
+    steps:
+      - uses: crazy-max/ghaction-github-labeler@092cfbf23c7572d3b5d55be3d667ede3df412e52 # v7.0.0
+        with:
+          files: .github/labels.yml
+          skip-delete: true

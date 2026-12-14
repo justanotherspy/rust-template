@@ -1,7 +1,29 @@
+# Every text file is LF in the repository and in every checkout. Git for
+# Windows defaults to core.autocrlf=true, which would hand Windows checkouts
+# CRLF; eol=lf overrides it, so `cargo fmt --check`, the shell scripts (run
+# by Git Bash, WSL and the devcontainer from the same tree) and the hashes
+# of the files stay the same on every host.
 * text=auto eol=lf
 
 *.rs text diff=rust
 Cargo.lock text linguist-generated=true
+
+# PowerShell: LF as well. Windows PowerShell 5.1 and PowerShell 7 both parse
+# LF scripts, and a script that is converted on checkout would no longer
+# match an Authenticode signature made over the committed bytes.
+*.ps1 text eol=lf
+*.psd1 text eol=lf
+*.psm1 text eol=lf
+
+# cmd.exe misparses labels and line continuations in LF batch files.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
 *.png binary
 *.jpg binary
 *.gif binary
+*.ico binary
+*.zip binary
+*.gz binary
+*.xz binary
+*.exe binary

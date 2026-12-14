@@ -1,3 +1,5 @@
+# Editor defaults for every file; https://editorconfig.org. Formatters that
+# run in CI (rustfmt) have the last word on the files they cover.
 root = true
 
 [*]
@@ -8,11 +10,29 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 2
 
+# rustfmt's width.
 [*.rs]
 indent_size = 4
 
-[Makefile]
-indent_style = tab
+# PowerShell's own convention. These files must stay pure ASCII: Windows
+# PowerShell 5.1 reads a file without a byte order mark as the machine's
+# ANSI code page, so any other character can change what the script does.
+[*.{ps1,psd1,psm1}]
+indent_size = 4
 
+# just requires recipe bodies to be indented consistently; this repo uses 4.
+[{justfile,*.just}]
+indent_size = 4
+
+[*.{json,jsonc}]
+indent_size = 2
+
+[*.{yml,yaml}]
+indent_size = 2
+
+[*.toml]
+indent_size = 2
+
+# Two trailing spaces are a line break in Markdown.
 [*.{md,markdown}]
 trim_trailing_whitespace = false

@@ -1,4 +1,4 @@
-//! Benchmarks for [`rust_template::greet`], run with `cargo bench` (`make bench`).
+//! Benchmarks for [`rust_template::greet`], run with `just bench`.
 //!
 //! criterion measures each function many times and reports the spread and
 //! the change since the last run; the HTML report lands in

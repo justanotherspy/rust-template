@@ -1,72 +1,110 @@
 # rust-template
 
 [![CI](https://github.com/justanotherspy/rust-template/actions/workflows/ci.yml/badge.svg)](https://github.com/justanotherspy/rust-template/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/justanotherspy/rust-template/badge)](https://scorecard.dev/viewer/?uri=github.com/justanotherspy/rust-template)
+[![Licence: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A Rust command-line tool.
+A Rust command-line tool. For now it is a placeholder that prints a
+greeting.
 
 <!-- TEMPLATE:START -->
 ## Using this template
 
 This repository is a GitHub [template repository][template-docs] for Rust
 command-line tools, set up the way the other `justanotherspy` tools
-([garnish], [garlic], [go-template]) are built and shipped:
+([garnish], [garlic], [go-template]) are built and shipped.
+
+### What you get
 
 | Area | What you get |
 | --- | --- |
 | Practices | The lints, tools and crates from [namtao.com/rust][namtao-rust] and [My 2026 Rust Toolkit][namtao-toolkit], each explained and cited in [`docs/rust-practices.md`](docs/rust-practices.md), which generated repositories keep |
-| Toolchain | Rolling **nightly** via `rust-toolchain.toml` (rustfmt, clippy, rust-analyzer, rust-src), edition 2024, installed and updated by `make setup`; an optional `devenv.nix` |
+| Task runner | [`just`](https://just.systems) on every OS: one `justfile` whose recipes run on macOS, Linux, WSL and native Windows (the release recipes need bash); `just doctor` says which tools are missing |
+| Dev station | One setup command per platform, with pinned, sha256-checked downloads: macOS, Linux and WSL (`scripts/setup.sh`), native Windows 11 on x64 and arm64 (`scripts/setup.ps1`), a devcontainer for VS Code and Codespaces, and Claude Code on the web (a SessionStart hook). See [`docs/dev-station.md`](docs/dev-station.md) |
+| Toolchain | Rolling **nightly** via `rust-toolchain.toml` (rustfmt, clippy, rust-analyzer, rust-src), edition 2024, installed and updated by `just setup`; an optional `devenv.nix` |
 | Code | A clap + color-eyre CLI skeleton (`src/cli.rs`), a pure example module (`src/greet.rs`), unit, doc and end-to-end tests |
 | Lints | clippy `pedantic` + `nursery` denied, every panic path denied outside tests, `unsafe` forbidden, nightly-only rustfmt options |
-| Tests | cargo-nextest (`.config/nextest.toml`), doctests, rustdoc `-D warnings`, criterion benchmarks (`benches/`) |
-| Inner loop | bacon (`make watch`), watchexec (`make watch-run`), an opt-in fmt + clippy pre-commit hook (`make hooks`) |
-| Supply chain | cargo-deny (`deny.toml`), cargo-shear (unused dependencies), Renovate from the shared [`justanotherspy/renovate`][renovate] preset, SHA-pinned actions, zizmor, TruffleHog |
-| CI | Linux + macOS on a fresh nightly for every PR and push, plus a weekly run to catch a breaking nightly |
-| Release | A signed `vX.Y.Z` tag builds four targets, publishes a GitHub release from `CHANGELOG.md`, and, after your approval, pushes a Homebrew cask to [`justanotherspy/homebrew-tap`][tap] |
-| Claude Code | `CLAUDE.md`, the [`justanotherspy/claude-plugins`][plugins] marketplace with `shuck` enabled, a rust-analyzer LSP plugin, and a SessionStart hook that installs the toolchain in web sessions |
+| Tests | cargo-nextest (`.config/nextest.toml`), doctests, rustdoc `-D warnings`, cargo-llvm-cov coverage, criterion benchmarks (`benches/`) |
+| Inner loop | bacon (`just watch`) and an opt-in fmt + clippy pre-commit hook (`just hooks`) |
+| Supply chain | cargo-deny (`deny.toml`), cargo-shear (unused dependencies), Renovate from the shared [`justanotherspy/renovate`][renovate] preset, every action pinned to a commit SHA |
+| CI | Four required checks on every pull request and push to `main`, plus a weekly run to catch a breaking nightly: `linux (nightly)` (`just ci`), `macos (nightly)` (`just check`), `windows (nightly)` (`just check` and the PowerShell lint) and `stable` (the tests on stable Rust). Coverage is reported, not required |
+| Security and smoke tests | CodeQL for Rust and the workflows (the `main` ruleset blocks a merge that adds an error alert or a high-or-higher security alert), dependency review, OpenSSF Scorecard, zizmor, TruffleHog, a daily `cargo deny check advisories`, and a bootstrap test that runs the setup scripts on fresh Ubuntu, macOS and Windows machines. [`docs/security.md`](docs/security.md) is the threat model |
+| Release | A signed `vX.Y.Z` tag builds six targets (static musl Linux, macOS and Windows, each x86_64 and aarch64) with `cargo auditable`, adds a CycloneDX SBOM and (on public repositories) build provenance and SBOM attestations, attaches everything to a draft before publishing it (so it works with immutable releases), and, after your approval, pushes a Homebrew cask to [`justanotherspy/homebrew-tap`][tap] with a short-lived octo-sts token. See [`docs/releasing.md`](docs/releasing.md) |
+| Repository settings | Rulesets as JSON in `.github/rulesets/` and `scripts/repo-settings.sh`, which applies them with the merge, security, Actions and release environment settings |
+| Claude Code | `CLAUDE.md`, permission rules and a sandbox in `.claude/settings.json`, path-scoped rules, skills (`/release`, `add-dependency`, a rust-analyzer plugin), a read-only security-reviewer agent, and the `shuck` plugin from the [`justanotherspy/claude-plugins`][plugins] marketplace. See [`docs/claude-code.md`](docs/claude-code.md) |
 
 ### Generate a repository
 
-1. **Use this template → Create a new repository.** Leave *Include all
+1. **Use this template, then Create a new repository.** Leave *Include all
    branches* off: only the default branch is needed, and branches created
    from a template have unrelated histories, so they cannot be merged back.
    The new repository starts from a single commit.
 2. Name it after the tool. The name becomes the crate, the binary and the
-   cask, so it must be a valid crate name: ASCII letters, digits, `-`, `_`,
-   not starting with a digit.
-3. The **Template Cleanup** workflow runs on the first push to `main` and
-   opens a pull request that renames `rust-template` / `rust_template` /
-   `RUST_TEMPLATE` to your name everywhere outside `.github/workflows/`,
-   points `CODEOWNERS` at the new owner, and strips these template-only
-   blocks. For it to open the PR, *Settings → Actions → General → Allow
-   GitHub Actions to create and approve pull requests* must be on (otherwise
-   it pushes the branch and links a compare page). Set a
-   `TEMPLATE_CLEANUP_TOKEN` secret (a PAT with `repo` + `workflow`) before
-   the first push if you want it to also delete itself and run CI on its PR.
-4. In that pull request, set `description` in `Cargo.toml` (it becomes the
-   cask's `desc`), delete `.github/workflows/template-cleanup.yml`, and merge.
+   cask, so it must be a valid crate name: ASCII letters, digits, `-` and
+   `_`, starting with a letter. The cleanup workflow refuses any other name.
+3. The **Template Cleanup** workflow runs on that first commit. It rewrites
+   `justanotherspy/rust-template`, `rust-template`, `rust_template` and
+   `RUST_TEMPLATE` to the new names in every text file outside
+   `.github/workflows/`, points `CODEOWNERS` at the new owner (at the
+   account that generated the repository, when the owner is an
+   organization), deletes the template-only blocks like this one, re-sorts
+   `Cargo.lock`, and opens a pull request whose description is a checklist.
+   For it to open the pull request, *Settings, Actions, General, Allow
+   GitHub Actions to create and approve pull requests* must be on;
+   otherwise it pushes the branch and puts a compare link and the checklist
+   in the run's summary.
+4. Optional: add a `TEMPLATE_CLEANUP_TOKEN` secret and run the workflow
+   again from the Actions tab. The workflow replaces its branch and updates
+   the pull request; with the token it can also delete itself in the pull
+   request, and CI runs on the pull request (GitHub runs no workflows for a
+   pull request opened with `GITHUB_TOKEN`). Make the secret a fine-grained
+   personal access token limited to the new repository, with *Contents*,
+   *Pull requests* and *Workflows* set to read and write and a short expiry
+   (7 days, say). Once the pull request has merged, delete the secret and
+   revoke the token; the checklist reminds you.
+5. Work through the pull request's *Before merging* list: set `description`
+   in `Cargo.toml` (it becomes the cask's description), without the token
+   delete `.github/workflows/template-cleanup.yml` (which also starts CI),
+   and under an organization point `CODEOWNERS` at a user or team with
+   write access. Then merge.
 
-### After generating: what the template cannot carry
+### After generating
 
-A template copies files, not settings: secrets, environments, rulesets,
-branch protection and app installations all start empty in the new
-repository. Set these up once:
+A template copies files, not settings. After the merge, work through the
+pull request's *After merging, once* list. It covers:
 
-- **Branch ruleset on `main`**: require a pull request, signed commits, and
-  the CI checks (`linux (nightly)`, `macos (nightly)`, `cargo-deny`,
-  `cargo-shear`, `actionlint`) to pass.
-- **Tag ruleset on `v*`**: only you may create tags, signatures required.
-- **`release` environment** with yourself as required reviewer, deployment
-  branches/tags limited to `v*` tags, and *allow administrators to bypass*
-  off. The release workflow refuses to run without it.
-- **Homebrew tap grant**: add `.github/chainguard/<repo>.sts.yaml` to
-  [`justanotherspy/homebrew-tap`][tap] trusting
-  `repo:justanotherspy/<repo>:environment:release` with `contents: write`
-  (copy an existing policy there), and list the cask in the tap's README.
-- **Renovate**: make sure the Renovate app is enabled for the new repository;
+- **`scripts/repo-settings.sh`**: as an admin of the repository, with `gh`
+  and `jq`, review `scripts/repo-settings.sh --dry-run`, then run it. It
+  sets squash-only merging with auto-merge (Renovate merges through it),
+  secret scanning and push protection, the dependency graph with Dependabot
+  alerts, private vulnerability reporting, CodeQL default setup off (since
+  `codeql.yml` is the advanced setup), actions pinned to full commit SHAs, a
+  read-only workflow token, the three rulesets in `.github/rulesets/`
+  (`main`, `release tags` and `release tags locked`), the `release`
+  environment and immutable releases. A setting the plan does not offer is
+  skipped with a warning.
+- **The `release` environment's reviewer**: the script makes the account
+  `gh` is signed in as the required reviewer (`--reviewer <login>` names
+  another). On GitHub Free, Pro and Team, required reviewers work only in
+  public repositories.
+- **The Homebrew tap's trust policy**: add
+  `.github/chainguard/<repo>.sts.yaml` to [`justanotherspy/homebrew-tap`][tap]
+  with `contents: write` for the immutable OIDC subject
+  `repo:justanotherspy@<owner id>/<repo>@<repo id>:environment:release`, and
+  list the cask in the tap's README. The pull request prints the exact
+  subject; [`docs/releasing.md`](docs/releasing.md) (*One-time repository
+  state*) has a `gh api` command that prints it too.
+- **Immutable releases**: the script turns them on; the release workflow is
+  built for them.
+- **Renovate**: check that the Renovate app covers the new repository;
   `renovate.json` extends the shared preset.
-- **Claude Code plugin** (optional): if the tool ships a plugin, add it under
-  `plugins/<name>` and register it in [`justanotherspy/claude-plugins`][plugins].
+- **Windows machines**: [`docs/dev-station.md`](docs/dev-station.md) covers
+  Dev Drive and where a WSL checkout belongs.
+
+On a private repository, CodeQL and dependency review need GitHub Code
+Security and run only once the repository variable `CODE_SECURITY` is
+`true`; Scorecard does not run, and releases skip the attestations and the
+cask.
 
 [template-docs]: https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-template-repository
 [garnish]: https://github.com/justanotherspy/garnish
@@ -81,7 +119,7 @@ repository. Set these up once:
 
 ## Install
 
-With [Homebrew](https://brew.sh) (macOS and Linux):
+With [Homebrew](https://brew.sh), on macOS and Linux:
 
 ```sh
 brew install --cask justanotherspy/tap/rust-template
@@ -95,14 +133,20 @@ blocks it:
 xattr -dr com.apple.quarantine "$(command -v rust-template)"
 ```
 
-From source, with [Rust](https://rustup.rs) installed:
+Each release on the [releases page](https://github.com/justanotherspy/rust-template/releases)
+has archives for six targets: Linux and macOS as `.tar.gz`, Windows as
+`.zip`, each for x86_64 and aarch64 (arm64). The Linux builds are static
+(musl), so they run on any distribution. Each archive holds the binary,
+`LICENSE` and `README.md`, and has a `.sha256` file beside it; put the
+binary somewhere on your `PATH`. [Verifying a download](docs/releasing.md#verifying-a-download)
+shows how to check the checksum, the build provenance and the dependency
+list embedded in the binary.
+
+From source, with [Rust](https://rustup.rs) installed (stable is enough):
 
 ```sh
 cargo install --locked --git https://github.com/justanotherspy/rust-template
 ```
-
-Prebuilt archives for Linux and macOS (x86_64 and aarch64), each with a
-`.sha256`, are on the [releases page](https://github.com/justanotherspy/rust-template/releases).
 
 ## Usage
 
@@ -116,50 +160,66 @@ rust-template --help
 
 ## Development
 
+One command sets up a machine, and running it again updates it:
+
 ```sh
-make setup     # rustup + the nightly from rust-toolchain.toml + cargo-nextest + shellcheck
-make check     # fmt --check, strict clippy, nextest, doctests
-make ci        # everything CI runs, including rustdoc, cargo-deny, cargo-shear and actionlint
-make watch     # bacon: strict clippy on every save (t: tests, r: run)
-make watch-run # watchexec: clippy, tests, then run, on every save
-make bench     # criterion benchmarks; HTML report in target/criterion/
-make outdated  # dependencies with newer versions
-make hooks     # fmt --check + clippy before every commit
-make help      # every target
+scripts/setup.sh                                            # macOS, Linux, WSL
 ```
 
-`make setup-all` also installs `cargo-deny`, `actionlint`, `cargo-shear`,
-`bacon` and `watchexec`. With [devenv](https://devenv.sh), `devenv shell`
-provides all of them instead.
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1  # native Windows
+```
 
-[docs/rust-practices.md](docs/rust-practices.md) explains why each lint,
-tool and crate is here, citing the write-ups this project follows
-([namtao.com/rust](https://www.namtao.com/rust/) and
-[My 2026 Rust Toolkit](https://www.namtao.com/rust-toolkit-2026/)). See
+The devcontainer and Claude Code on the web run the setup on their own.
+Then:
+
+```sh
+just doctor   # what is installed; exits 1 while a tool just check or just ci needs is missing
+just check    # fmt --check, strict clippy, tests and doctests: run before every commit
+just ci       # what the Linux CI job runs (needs `just setup --all`, or `-All` on Windows)
+just hooks    # optional: fmt --check + clippy before every commit
+```
+
+| recipe | what it does |
+| --- | --- |
+| `just` | list every recipe |
+| `just check` | `fmt-check`, `clippy`, `test` and `doctest` |
+| `just ci` | `check`, then rustdoc with warnings as errors, shellcheck, PSScriptAnalyzer, cargo-deny, cargo-shear, actionlint and zizmor |
+| `just test [args]` | the tests through cargo-nextest; arguments go to nextest |
+| `just watch` | bacon: strict clippy on every save (`t` tests, `r` run) |
+| `just coverage [args]` | line coverage through cargo-llvm-cov (`just coverage --html`) |
+| `just bench [args]` | criterion benchmarks; HTML report in `target/criterion/` |
+| `just outdated` | dependencies with newer versions |
+| `just setup [--all]` | install or update the toolchain and tools (`-All` on Windows) |
+
+[docs/dev-station.md](docs/dev-station.md) covers each platform, the
+devcontainer and troubleshooting, and [docs/claude-code.md](docs/claude-code.md)
+the checked-in Claude Code setup. [docs/rust-practices.md](docs/rust-practices.md)
+explains why each lint, tool and crate is here. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and
-[CLAUDE.md](CLAUDE.md) for the full conventions.
+[CLAUDE.md](CLAUDE.md) for the conventions.
 
 ## Releasing
 
-1. Open a release PR: bump `version` in `Cargo.toml`, rename
-   `## Unreleased` in `CHANGELOG.md` to `## X.Y.Z — YYYY-MM-DD`, run
-   `make check`, merge.
-2. Tag the merged commit with a signed tag whose message is the changelog
-   section, and push it:
+A release is a signed `vX.Y.Z` tag on `main`: `just release-check X.Y.Z`,
+`just tag X.Y.Z`, then `git push origin vX.Y.Z`. The Release workflow builds,
+attests and publishes the release, then waits for the maintainer's approval
+before it pushes the Homebrew cask. [docs/releasing.md](docs/releasing.md)
+is the runbook.
 
-   ```sh
-   git switch main && git pull
-   scripts/changelog-section.sh X.Y.Z | git tag -s vX.Y.Z -F -
-   git push origin vX.Y.Z
-   ```
+## Security
 
-3. The **Release** workflow verifies the tag, creates a pre-release, builds
-   and attaches the four archives, renders and `brew fetch`-checks the cask,
-   then **waits for your approval** in the `release` environment. Approve it
-   (the run page → *Review deployments*) after reading the rendered cask in
-   the render job's log; the cask is pushed to the tap and the release is
-   marked *Latest*.
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes;
+please do not open a public issue for them. SECURITY.md also lists the
+hardening in place and how to verify a release, and
+[docs/security.md](docs/security.md) is the threat model behind it.
 
-## License
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Everyone taking part agrees to the
+[Code of Conduct](CODE_OF_CONDUCT.md); [SUPPORT.md](SUPPORT.md) says where
+to ask questions.
+
+## Licence
 
 [MIT](LICENSE)

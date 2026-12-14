@@ -2,31 +2,61 @@ name: Zizmor
 
 # Static analysis of the workflows themselves: template injection, excessive
 # permissions, unpinned actions, cache poisoning, persisted credentials.
+# `just ci` already runs zizmor offline; this run adds the online audits
+# (a pin that is not on its repository, a version comment that does not
+# match its SHA, an action with a known vulnerability) and repeats them
+# weekly, since a new advisory against a pinned action needs no change here.
+#
+# Findings fail the check and show as annotations on the changed lines. They
+# are not uploaded to code scanning, so this needs no security-events
+# permission and works the same in a private repository.
 on:
   push:
     branches: [main]
+    paths:
+      - .github/workflows/**
+      - .github/actions/**
+      - .github/zizmor.yml
+      - .github/dependabot.yml
+      - "**/action.yml"
+      - "**/action.yaml"
   pull_request:
+    paths:
+      - .github/workflows/**
+      - .github/actions/**
+      - .github/zizmor.yml
+      - .github/dependabot.yml
+      - "**/action.yml"
+      - "**/action.yaml"
   schedule:
     - cron: "37 3 * * 1"
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: zizmor-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
+
+# Nothing here needs the Actions cache, so no job may read or write it.
+cache-mode: none
 
 jobs:
   audit:
     name: actions audit
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      contents: read
-      # The action uploads its findings as SARIF to code scanning.
-      security-events: write
+      contents: read # check out the workflows
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # zizmor itself comes from the hash-pinned lockfile inside the action,
+      # so the action's pin decides its version. .github/zizmor.yml is read
+      # from the checkout.
       - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          persona: regular
+          advanced-security: false
+          annotations: true

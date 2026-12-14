@@ -1,0 +1,108 @@
+name: CodeQL
+
+# Static analysis of the Rust code and of these workflows, with the
+# security-extended queries; alerts land in the repository's code scanning
+# tab, and the main ruleset's code_scanning rule blocks a pull request that
+# adds an error alert or a security alert of high severity or above.
+#
+# This is CodeQL's advanced setup, which cannot run beside the default setup:
+# scripts/repo-settings.sh switches the default setup off. A private
+# repository needs GitHub Code Security for code scanning; set the repository
+# variable CODE_SECURITY to `true` once it has it, and the jobs run there too.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 4 * * 2"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# Nothing here needs the Actions cache, so no job may read or write it.
+cache-mode: none
+
+# The results reach code scanning in two jobs. Extracting Rust runs
+# rust-analyzer, which runs the dependencies' build scripts and proc macros,
+# so `analyze` holds no write token and keeps its SARIF as an artifact;
+# `upload` runs nothing from the repository and holds the one write
+# permission, to send that SARIF to code scanning. Without security-events,
+# `analyze` warns that it cannot reach CodeQL's feature flags and status
+# endpoints, and it skips the database upload that needs write access.
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    if: ${{ !github.event.repository.private || vars.CODE_SECURITY == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # check out the code
+      actions: read # read the workflow run the results belong to
+    strategy:
+      fail-fast: false
+      matrix:
+        # build-mode takes one language per job. Both are analysed from
+        # source (build-mode none): CodeQL extracts Rust through
+        # rust-analyzer without building it.
+        language: [rust, actions]
+    env:
+      # CodeQL's Rust extractor does not support nightly features, so it
+      # reads the code with the stable toolchain instead of the nightly
+      # rust-toolchain.toml names. The actions analysis never runs cargo.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The extractor needs rustup and cargo; rust-src gives rust-analyzer
+      # the standard library to resolve against.
+      - if: matrix.language == 'rust'
+        run: rustup toolchain install stable --profile minimal --component rust-src
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}
+          upload: never
+          upload-database: false
+          output: ${{ runner.temp }}/sarif
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-${{ matrix.language }}
+          path: ${{ runner.temp }}/sarif
+          if-no-files-found: error
+          retention-days: 1
+
+  upload:
+    name: upload (${{ matrix.language }})
+    needs: analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # check out the analysed commit, to fingerprint the results
+      actions: read # read the workflow run the results belong to
+      security-events: write # upload the results to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [rust, actions]
+    steps:
+      # Source only, never built or run: upload-sarif reads the flagged lines
+      # to fingerprint each alert, so it is tracked across commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sarif-${{ matrix.language }}
+          path: ${{ runner.temp }}/sarif
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/sarif
+          category: /language:${{ matrix.language }}

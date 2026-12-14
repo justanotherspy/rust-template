@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Print one release's section of CHANGELOG.md on stdout, in the shape of the
-# release's tag message (CLAUDE.md § Release process): the heading text
-# without its `## ` as the subject line, a blank line, then the body.
+# release's tag message (docs/releasing.md): the heading text without its
+# `## ` as the subject line, a blank line, then the body. `just tag` pipes it
+# into `git tag -s vX.Y.Z --cleanup=verbatim -F -`: git's default cleanup
+# strips every line starting with `#`, a `### ` subheading included.
 #
-#   scripts/changelog-section.sh 0.2.0            the "## 0.2.0 …" section
+#   scripts/changelog-section.sh 0.2.0            the "## 0.2.0 ..." section
 #   scripts/changelog-section.sh v0.2.0           the same (a leading v is dropped)
 #   scripts/changelog-section.sh --body 0.2.0     the body only (release notes)
 #
 # Exits 1 with a note on stderr when CHANGELOG.md has no such section, which
-# is how the release workflow's verify job refuses a tag the changelog does
-# not mention. Portable awk and sed only: the macOS runner has no GNU
-# extensions.
+# is how scripts/release-check.sh and the release workflow's verify job refuse
+# a version the changelog does not mention. Portable awk and sed only: the
+# macOS runner has no GNU extensions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,7 +21,7 @@ version=""
 for arg in "$@"; do
   case "$arg" in
     --body) body_only=1 ;;
-    -h | --help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     -*) echo "changelog-section: unknown flag $arg" >&2; exit 2 ;;
     *) version="$arg" ;;
   esac
@@ -30,8 +32,9 @@ if [ -z "$version" ]; then
 fi
 version="${version#v}"
 
-# The second word of a `## ` heading is the version ("## 0.2.0 — 2026-09-06");
-# the section runs to the next `## ` heading.
+# The second word of a `## ` heading is the version (the heading is the
+# version, an em dash, then the date); the section runs to the next `## `
+# heading.
 section="$(awk -v want="$version" '
   /^## / {
     if (found) exit

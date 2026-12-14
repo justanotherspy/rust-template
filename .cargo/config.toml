@@ -1,0 +1,9 @@
+# Cargo configuration shared by every checkout. Keep every rustflag here:
+# a RUSTFLAGS environment variable replaces these instead of adding to them.
+
+# Windows MSVC builds link the C runtime statically, so a release binary runs
+# on a machine without the Visual C++ Redistributable installed, and turn on
+# Control Flow Guard (link.exe leaves it off by default; ASLR and DEP are
+# already on).
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard"]
