@@ -1,0 +1,49 @@
+name: Question
+description: Ask how to use the tool or how to work on the code
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [README](https://github.com/justanotherspy/rust-template/blob/main/README.md),
+        `rust-template --help` and the
+        [existing issues](https://github.com/justanotherspy/rust-template/issues) first.
+        For setting up a machine, see the troubleshooting section of
+        [docs/dev-station.md](https://github.com/justanotherspy/rust-template/blob/main/docs/dev-station.md#troubleshooting).
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What would you like to know?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you have tried
+      description: Commands you ran and documentation you read, if any.
+    validations:
+      required: false
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      description: If the question depends on it.
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - WSL
+        - Other
+    validations:
+      required: false
+  - type: textarea
+    id: doctor
+    attributes:
+      label: just doctor output
+      description: |
+        For a question about the development environment: the output of `just doctor`, or on Windows of
+        `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Doctor`.
+      render: text
+    validations:
+      required: false

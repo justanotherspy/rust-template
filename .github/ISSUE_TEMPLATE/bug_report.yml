@@ -1,40 +1,96 @@
 name: Bug report
-description: Report a problem so it can be fixed
+description: Report something that does not work, in the tool or in the development environment
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for filing a bug! Please fill out the sections below.
-        For security vulnerabilities, do **not** open an issue — see SECURITY.md.
-  - type: textarea
-    id: what-happened
+        Thanks for taking the time to report a bug. Please check the
+        [existing issues](https://github.com/justanotherspy/rust-template/issues) first.
+
+        **Security vulnerabilities do not belong here.** Report them privately,
+        as [SECURITY.md](https://github.com/justanotherspy/rust-template/blob/main/SECURITY.md) describes.
+  - type: dropdown
+    id: os
     attributes:
-      label: What happened?
-      description: A clear description of the bug, including what you expected instead.
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - WSL
+        - Other
     validations:
       required: true
-  - type: textarea
-    id: repro
+  - type: dropdown
+    id: arch
     attributes:
-      label: Steps to reproduce
-      description: Commands run, flags/config used, and the observed output.
-      placeholder: |
-        1. Run `rust-template ...`
-        2. ...
+      label: Architecture
+      options:
+        - x86_64
+        - arm64 (aarch64, Apple silicon)
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install method
+      description: For a problem with the development environment, choose "Built from source".
+      options:
+        - Homebrew
+        - Release archive
+        - cargo install
+        - Built from source
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Version
-      description: Output of `rust-template --version`.
+      description: The output of `rust-template --version`, or the commit you built from.
+      placeholder: rust-template 0.1.0
     validations:
       required: true
-  - type: input
-    id: os
+  - type: textarea
+    id: steps
     attributes:
-      label: OS / architecture
-      placeholder: e.g. macOS 14 arm64, Ubuntu 24.04 amd64
+      label: Steps to reproduce
+      description: The exact commands, flags and environment variables.
+      placeholder: |
+        1. Run `rust-template greet Ferris`
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output and logs
+      description: Any error output, copied as text. It is formatted as code, so no backticks are needed.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: doctor
+    attributes:
+      label: just doctor output
+      description: |
+        For a problem with the development environment (the setup scripts, `just` recipes or CI):
+        the output of `just doctor`, or on Windows of
+        `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Doctor`.
+      render: text
     validations:
       required: false

@@ -1,12 +1,23 @@
 name: Release
 
-# A signed `vX.Y.Z` tag on `main` publishes that version (CLAUDE.md
-# § Release process): a GitHub pre-release whose notes are the CHANGELOG
-# section, one archive per target, the Homebrew cask in
+# A signed, annotated `vX.Y.Z` tag on `main` publishes that version
+# (docs/releasing.md): a GitHub release whose notes are the CHANGELOG
+# section, one archive per target with its checksum, a CycloneDX SBOM,
+# provenance and SBOM attestations, the Homebrew cask in
 # justanotherspy/homebrew-tap, and only then the "Latest" badge. The cask is
 # rendered and checked first, then its push waits in the `release`
 # environment for a required reviewer, so a tag on its own never changes
 # what `brew install` gives people.
+#
+# Releases are immutable once published (a repository setting this workflow
+# is built for): the assets and the tag are frozen, and a deleted release's
+# tag can never be used again. So the release starts as a draft, every asset
+# is attached to the draft, and `seal` publishes it only once the whole set
+# is there. Only the title, notes and pre-release/latest flags change after.
+#
+# Private repositories get no attestations (they need GitHub Enterprise
+# Cloud) and no cask (a public tap cannot download private assets), so they
+# skip those steps and the environment check, and are promoted after `seal`.
 #
 # Nothing here names the project: the binary and cask name come from
 # Cargo.toml, the tap identity from the repository name, so a repository
@@ -15,37 +26,59 @@ on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
-permissions:
-  contents: read
+permissions: {}
 
 # One release at a time, whatever the tag: two in flight would race for the
-# tap's main branch. A release is never cancelled half-way.
+# tap's main branch. A release in progress is never cancelled, but GitHub
+# keeps only one pending run per group: while a release waits at the
+# approval gate, a second tag waits behind it and a third cancels the second
+# before it starts (re-run that tag's workflow).
 concurrency:
   group: release
   cancel-in-progress: false
 
+# A shipped binary is built from the tagged source alone: no job restores or
+# saves the Actions cache, and this makes the platform refuse one that tries
+# (a poisoned cache entry must never reach a release).
+cache-mode: none
+
+# Git Bash on the Windows runners, so every job runs the same scripts.
+defaults:
+  run:
+    shell: bash
+
 env:
   CARGO_TERM_COLOR: always
+  # The release targets, in step with the build matrix below: `assets` and
+  # `seal` derive the expected asset names from this list.
+  TARGETS: >-
+    x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+    x86_64-apple-darwin aarch64-apple-darwin
+    x86_64-pc-windows-msvc aarch64-pc-windows-msvc
 
 # Every action is pinned to a full commit SHA (Renovate keeps the pins and the
-# version comments current). Checkouts that never push drop the token from
-# .git/config (persist-credentials: false) so build scripts cannot read it.
-# No job restores a build cache: a cache written by a pull request must never
-# reach a release binary.
+# version comments current). Checkouts that never push drop the token
+# (persist-credentials: false) so build scripts cannot read it. No job
+# restores a cache: a cache another workflow wrote must never reach a release
+# binary. Nothing sets RUSTFLAGS, which would replace .cargo/config.toml's
+# (the static CRT and Control Flow Guard on Windows).
 jobs:
-  # The tag must name the crate version, sit on `main` (which CI has already
-  # gated), have its CHANGELOG section with no `## Unreleased` left over, and
-  # the `release` environment must exist with a required reviewer: GitHub
-  # would otherwise create it on first use with no protection at all and the
-  # cask job would run unapproved.
+  # The tag must name the crate version, agree with Cargo.lock, sit on
+  # `main` (which CI has already gated), be annotated, and have its CHANGELOG
+  # section with no `## Unreleased` left over. On public repositories the
+  # `release` environment must exist with a required reviewer, no admin
+  # bypass and only `v*` tags allowed: GitHub would otherwise create it on
+  # first use with no protection at all and the cask job would run
+  # unapproved.
   verify:
     name: verify tag
     # The template itself never releases; generated repositories do.
     if: github.repository != 'justanotherspy/rust-template'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      contents: read
-      actions: read
+      contents: read # check out the tag and read its tag object
+      actions: read # read the release environment and its deployment policy
     outputs:
       version: ${{ steps.check.outputs.version }}
       name: ${{ steps.check.outputs.name }}
@@ -54,16 +87,37 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - id: check
+      - name: Tag, Cargo.toml, Cargo.lock and CHANGELOG.md agree
+        id: check
         env:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           version="${TAG#v}"
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if ! [[ "$version" =~ $semver ]]; then
+            echo "::error::tag $TAG is not vX.Y.Z"
+            exit 1
+          fi
           crate="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
           name="$(sed -n 's/^name = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          case "$name" in
+            "" | *[!A-Za-z0-9_-]*)
+              echo "::error::Cargo.toml's package name '$name' is not a plain crate name"
+              exit 1
+              ;;
+          esac
           if [ "$version" != "$crate" ]; then
             echo "::error::tag $TAG does not match Cargo.toml version $crate"
+            exit 1
+          fi
+          # The build runs with --locked, so a lock left at the old version
+          # would fail every build job after the draft release exists.
+          lock="$(awk -v want="name = \"$name\"" '
+            $0 == want { getline; sub(/^version = "/, ""); sub(/"$/, ""); print; exit }
+          ' Cargo.lock)"
+          if [ "$version" != "$lock" ]; then
+            echo "::error::Cargo.lock records $name ${lock:-(nothing)}, not $version; commit the lock the build rewrote"
             exit 1
           fi
           commit="$(git rev-parse "$TAG^{commit}")"
@@ -75,16 +129,20 @@ jobs:
             echo "::error::CHANGELOG.md still has an Unreleased section; the release PR renames it"
             exit 1
           fi
-          scripts/changelog-section.sh "$version" > /dev/null
+          if [ -z "$(scripts/changelog-section.sh --body "$version")" ]; then
+            echo "::error::the CHANGELOG.md section for $version is empty; it becomes the release notes"
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - name: The release environment must require a reviewer
+        if: ${{ !github.event.repository.private }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if ! env_json="$(gh api "repos/$GITHUB_REPOSITORY/environments/release")"; then
-            echo "::error::no 'release' environment on $GITHUB_REPOSITORY; create it with a required reviewer first (README § Releasing)"
+            echo "::error::no 'release' environment on $GITHUB_REPOSITORY; create it with a required reviewer first (docs/releasing.md)"
             exit 1
           fi
           reviewers="$(printf '%s' "$env_json" | jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length')"
@@ -92,81 +150,376 @@ jobs:
             echo "::error::the 'release' environment has no required reviewer; the cask would be published unapproved"
             exit 1
           fi
+          if [ "$(printf '%s' "$env_json" | jq '.can_admins_bypass')" != false ]; then
+            echo "::error::the 'release' environment lets administrators bypass its reviewer; turn 'Allow administrators to bypass' off"
+            exit 1
+          fi
+          if [ "$(printf '%s' "$env_json" | jq '.deployment_branch_policy.custom_branch_policies // false')" != true ]; then
+            echo "::error::the 'release' environment accepts deployments from any branch; restrict it to v* tags"
+            exit 1
+          fi
+          # A custom policy exists; it must be exactly the v* tag rule, not a
+          # branch (main, say) that could deploy an untagged build.
+          policies="$(gh api "repos/$GITHUB_REPOSITORY/environments/release/deployment-branch-policies" \
+            --jq '[.branch_policies[] | {name, type}]')"
+          if [ "$(printf '%s' "$policies" | jq -c .)" != '[{"name":"v*","type":"tag"}]' ]; then
+            echo "::error::the 'release' environment's deployment policy is $policies; it must be the one tag rule v*"
+            exit 1
+          fi
+      # Asked of the API, since a shallow or refspec fetch can turn a tag into
+      # a lightweight ref locally. GitHub verifies a signature only against a
+      # key registered on the tagger's account, so the signature informs
+      # rather than gates: the v* tag ruleset requiring signatures is what
+      # refuses an unsigned tag at push time.
+      - name: The tag must be annotated
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG")"
+          if [ "$(printf '%s' "$ref" | jq -r '.object.type')" != tag ]; then
+            echo "::error::$TAG is a lightweight tag; a release is a signed annotated tag (just tag X.Y.Z)"
+            exit 1
+          fi
+          object="$(printf '%s' "$ref" | jq -r '.object.sha')"
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" --jq '.verification.verified')" = true ]; then
+            echo "$TAG carries a signature GitHub verified"
+          else
+            echo "::warning::GitHub did not verify the signature on $TAG"
+          fi
 
-  # The pre-release the build jobs attach their archives to. Notes are the
-  # CHANGELOG section, the same text as the tag message. A re-run keeps an
-  # existing release.
-  release:
-    name: github pre-release
+  # The draft pre-release the assets are attached to (a published, immutable
+  # one would refuse them). Notes are the CHANGELOG section, the same text as
+  # the tag message. A re-run keeps an existing draft; a release already
+  # published is frozen, so a full re-run stops here: re-run only the failed
+  # jobs, and a missing asset needs a new version.
+  draft:
+    name: draft release
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      contents: write
+      contents: write # create the draft release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - env:
+      - name: Create the draft, or keep the one an earlier attempt made
+        env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.verify.outputs.version }}
           NAME: ${{ needs.verify.outputs.name }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "release $TAG already exists; keeping it"
+          if found="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>&1)"; then
+            if [ "$found" != true ]; then
+              echo "::error::release $TAG is already published and immutable; re-run only the failed jobs, or release a new version"
+              exit 1
+            fi
+            echo "draft release $TAG already exists; keeping it"
             exit 0
           fi
-          scripts/changelog-section.sh --body "$VERSION" > notes.md
+          case "$found" in
+            *"release not found"*) ;;
+            *) echo "::error::cannot read release $TAG: $found"; exit 1 ;;
+          esac
+          scripts/changelog-section.sh --body "$VERSION" > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --prerelease --title "$NAME $VERSION" --notes-file notes.md
+            --draft --prerelease --title "$NAME $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
 
-  # One `<name>-<target>.tar.gz` (plus `.sha256`) per target, built on that
-  # target's own runner where one exists; only x86_64 macOS is cross-built.
+  # One archive per target, built natively on that target's runner except
+  # x86_64 macOS (cross-built on Apple silicon). cargo-auditable embeds the
+  # dependency list in each binary (`cargo audit bin` reads it back). This
+  # job runs every dependency's build script, so it holds no write token:
+  # the archives travel to `assets` as artifacts.
   build:
     name: build ${{ matrix.target }}
-    needs: [verify, release]
+    needs: [verify, draft]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read # check out the tag
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
+          # Static musl builds run on any Linux, whatever its glibc.
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
+          # Built on an arm64 runner; it cannot run there.
           - target: x86_64-apple-darwin
             os: macos-latest
+            cross: true
           - target: aarch64-apple-darwin
             os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: aarch64-pc-windows-msvc
+            os: windows-11-arm
     env:
       TARGET: ${{ matrix.target }}
       NAME: ${{ needs.verify.outputs.name }}
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The same toolchain as CI (rust-toolchain.toml), plus the target.
-      - run: ./scripts/setup.sh
-      - run: rustup target add "$TARGET"
-      # Built once here with --locked so the smoke test below sees the real
-      # binary; the upload action's own --locked build is then a no-op.
-      - run: cargo build --release --locked --target "$TARGET"
-      # The x86_64 macOS binary is built on an arm runner and cannot run there.
-      - if: matrix.target != 'x86_64-apple-darwin'
-        run: '"target/$TARGET/release/$NAME" --version'
-      - uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
+      # The toolchain rust-toolchain.toml names, plus the target, through the
+      # runner image's own rustup (every image in the matrix ships one).
+      - name: Toolchain and target
+        run: |
+          set -euo pipefail
+          if ! command -v rustup > /dev/null; then
+            echo "::error::$RUNNER_OS runner image has no rustup"
+            exit 1
+          fi
+          rustup toolchain install
+          rustup target add "$TARGET"
+          rustc --version --verbose
+      # A prebuilt, checksummed binary from install-action's manifest;
+      # `fallback: none` fails rather than build or fetch it any other way.
+      # 0.7.8 or later: older versions embed nothing on Windows with Rust 1.100+.
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          bin: ${{ needs.verify.outputs.name }}
-          target: ${{ matrix.target }}
-          archive: $bin-$target
-          tar: unix
-          zip: none
-          checksum: sha256
-          locked: true
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tool: cargo-auditable@0.7.8
+          fallback: none
+      - name: Build with the dependency list embedded
+        run: cargo auditable build --release --locked --target "$TARGET"
+      # CI never builds the release profile (fat LTO, panic = abort, strip),
+      # so the binary that ships answers --version before it is packaged.
+      - name: Smoke-test the release binary
+        env:
+          CROSS: ${{ matrix.cross || false }}
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/$NAME"
+          case "$TARGET" in *-windows-*) bin="$bin.exe" ;; esac
+          if [ "$CROSS" = true ]; then
+            file "$bin"
+            exit 0
+          fi
+          out="$("$bin" --version)"
+          printf '%s\n' "$out"
+          case " $out " in
+            *" $VERSION "*) ;;
+            *) echo "::error::$bin --version does not report $VERSION"; exit 1 ;;
+          esac
+      - name: Package the archive and its checksum
+        run: bash scripts/package-release.sh "$TARGET" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  # One CycloneDX SBOM for every archive (`--target all`), from Cargo.lock
+  # and `cargo metadata`; dev-dependencies are left out, as they never reach
+  # the binary.
+  sbom:
+    name: sbom
+    needs: [verify, draft]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # check out the tag
+    env:
+      NAME: ${{ needs.verify.outputs.name }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-cyclonedx@0.5.10
+          fallback: none
+      - name: Generate the SBOM
+        run: |
+          set -euo pipefail
+          # With SOURCE_DATE_EPOCH set, cargo-cyclonedx leaves out the
+          # serialNumber, and actions/attest then refuses the SBOM as an
+          # unknown format.
+          unset SOURCE_DATE_EPOCH
+          sbom="$NAME-$VERSION.cdx.json"
+          cargo cyclonedx --format json --spec-version 1.6 --target all \
+            --override-filename "$NAME-$VERSION.cdx"
+          if ! jq -e '.bomFormat == "CycloneDX" and .specVersion == "1.6" and (.serialNumber | type == "string")' "$sbom" > /dev/null; then
+            echo "::error::$sbom is not a CycloneDX 1.6 document with a serial number"
+            exit 1
+          fi
+          # cargo metadata must have described the committed lock, not a
+          # freshly resolved one.
+          git diff --exit-code -- Cargo.lock
+          mkdir -p dist
+          mv "$sbom" dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sbom
+          path: dist/
+          if-no-files-found: error
+
+  # Gathers the build and SBOM artifacts, checks the set and every checksum,
+  # attests them (public repositories), and attaches everything to the
+  # draft. The attestations live in the repository's attestations API; the
+  # provenance bundle is also attached as a release asset, which is what
+  # OpenSSF Scorecard's Signed-Releases check looks for.
+  assets:
+    name: attest and attach assets
+    needs: [verify, draft, build, sbom]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # upload the assets to the draft release
+      id-token: write # Sigstore signing certificate for the attestations
+      attestations: write # store the attestations
+    env:
+      NAME: ${{ needs.verify.outputs.name }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Exactly the expected files, each matching its checksum
+        run: |
+          set -euo pipefail
+          cd dist
+          want="$(for target in $TARGETS; do
+            case "$target" in *-windows-*) ext=zip ;; *) ext=tar.gz ;; esac
+            printf '%s-%s.%s\n%s-%s.sha256\n' "$NAME" "$target" "$ext" "$NAME" "$target"
+          done
+          printf '%s-%s.cdx.json\n' "$NAME" "$VERSION")"
+          want="$(printf '%s\n' "$want" | LC_ALL=C sort)"
+          have="$(find . -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort)"
+          if [ "$have" != "$want" ]; then
+            echo "::error::the build artifacts are not exactly the expected release assets"
+            printf 'want:\n%s\nhave:\n%s\n' "$want" "$have"
+            exit 1
+          fi
+          for sums in *.sha256; do
+            archive="$(sed -n 's/^[0-9a-f]\{64\}  \(.*\)$/\1/p' "$sums")"
+            case "$archive" in
+              "${sums%.sha256}.tar.gz" | "${sums%.sha256}.zip") ;;
+              *) echo "::error::$sums does not hold one '<sha256>  <archive>' line for its archive"; exit 1 ;;
+            esac
+          done
+          sha256sum --check --strict -- *.sha256
+      - name: Provenance attestation
+        id: provenance
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.cdx.json
+      - name: SBOM attestation
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+          sbom-path: dist/${{ needs.verify.outputs.name }}-${{ needs.verify.outputs.version }}.cdx.json
+      - name: Keep the provenance bundle as a release asset
+        if: ${{ !github.event.repository.private }}
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: cp "$BUNDLE" "dist/$NAME-$VERSION.provenance.sigstore.json"
+      # `seal` holds the draft's copy against this one. Not named `release-*`,
+      # which a re-run of this job would download with the build artifacts;
+      # a re-run replaces it with its own new bundle.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !github.event.repository.private }}
+        with:
+          name: provenance
+          path: dist/*.provenance.sigstore.json
+          if-no-files-found: error
+          overwrite: true
+      # --clobber replaces what an earlier attempt left on the draft.
+      - name: Attach every asset to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          if [ "$draft" != true ]; then
+            echo "::error::release $TAG is no longer a draft; its assets cannot change"
+            exit 1
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+
+  # Publishes the draft as a pre-release, which freezes it: only with every
+  # asset attached and fully uploaded, since nothing can be added or replaced
+  # afterwards, and only when each asset is byte for byte the file this run
+  # built, checked and attested (anything that changed one on the draft since
+  # `assets` stops the release here). The render job needs it published: a
+  # draft's assets have no public download URL for curl or `brew fetch`. A
+  # re-run finds it published and checks the assets again.
+  seal:
+    name: publish pre-release
+    needs: [verify, assets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # read the draft's assets and publish the draft release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: built
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !github.event.repository.private }}
+        with:
+          name: provenance
+          path: built
+      - name: Publish the draft once it holds exactly the assets this run built
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NAME: ${{ needs.verify.outputs.name }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          want="$(for target in $TARGETS; do
+            case "$target" in *-windows-*) ext=zip ;; *) ext=tar.gz ;; esac
+            printf '%s-%s.%s\n%s-%s.sha256\n' "$NAME" "$target" "$ext" "$NAME" "$target"
+          done
+          printf '%s-%s.cdx.json\n' "$NAME" "$VERSION"
+          if [ "$PRIVATE" != true ]; then
+            printf '%s-%s.provenance.sigstore.json\n' "$NAME" "$VERSION"
+          fi)"
+          want="$(printf '%s\n' "$want" | LC_ALL=C sort)"
+          release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets)"
+          have="$(printf '%s' "$release" | jq -r '.assets[] | select(.state == "uploaded") | .name' | LC_ALL=C sort)"
+          if [ "$have" != "$want" ]; then
+            echo "::error::release $TAG does not hold exactly the $(printf '%s\n' "$want" | wc -l | tr -d ' ') expected uploaded assets; it stays unpublished"
+            printf 'want:\n%s\nhave:\n%s\n' "$want" "$have"
+            exit 1
+          fi
+          # This job's token reads a draft's assets as well as a published one's.
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/draft"
+          while IFS= read -r asset; do
+            if ! cmp -s "built/$asset" "$RUNNER_TEMP/draft/$asset"; then
+              echo "::error::$asset on release $TAG is not the file this run built"
+              exit 1
+            fi
+          done <<< "$want"
+          if [ "$(printf '%s' "$release" | jq -r .isDraft)" != true ]; then
+            echo "release $TAG is already published"
+            exit 0
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
 
   # Renders the cask from the published archives and lets Homebrew itself
   # download and verify one (`brew fetch`, blocking) before anyone is asked
@@ -174,11 +527,15 @@ jobs:
   # the `cask` artifact: that is what the approval is for.
   render:
     name: render and check cask
-    needs: [verify, build]
+    needs: [verify, seal]
+    if: ${{ !github.event.repository.private }}
     runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # check out the tag and the public tap
     env:
-      VERSION: ${{ needs.verify.outputs.version }}
       NAME: ${{ needs.verify.outputs.name }}
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -199,7 +556,11 @@ jobs:
           path: homebrew-tap
           persist-credentials: false
       # Blocking: Homebrew downloads the archive for this runner's platform
-      # and verifies the pinned sha256.
+      # and verifies the pinned sha256 (the tap's own audit does the same
+      # after the push; this catches it before). Homebrew 7 loads nothing from
+      # a third-party tap it was not told to trust, so this trusts the one
+      # cask (the audit below loads it too). Never set
+      # HOMEBREW_NO_REQUIRE_TAP_TRUST: it turns the check off everywhere.
       - name: brew fetch the rendered cask
         run: |
           set -euo pipefail
@@ -207,9 +568,11 @@ jobs:
           tap_dir="$(brew --repository)/Library/Taps/justanotherspy/homebrew-tap"
           mkdir -p "$(dirname "$tap_dir")"
           ln -s "$GITHUB_WORKSPACE/homebrew-tap" "$tap_dir"
+          brew trust --cask "justanotherspy/tap/$NAME"
           brew fetch --cask --force "justanotherspy/tap/$NAME"
-      # Advisory, like the tap's own audit workflow: best-practice findings
-      # on a generated cask are read, not fatal.
+      # Advisory, like the tap's audit workflow: best-practice findings on a
+      # generated cask are read, not fatal (`|| true` so style still runs
+      # when audit complains; the step never fails).
       - name: brew audit and style (non-blocking)
         run: |
           brew audit --cask --online "justanotherspy/tap/$NAME" || true
@@ -221,17 +584,18 @@ jobs:
           if-no-files-found: error
 
   # Waits for the `release` environment's required reviewer, then pushes
-  # exactly the cask the render job checked.
+  # exactly the cask the render job checked. An older version (a late tag on
+  # an earlier commit) still releases, but never replaces a newer cask.
   publish:
     name: publish cask (approval)
     needs: [verify, render]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: release
-      url: https://github.com/justanotherspy/homebrew-tap/tree/main/Casks
+      url: https://github.com/justanotherspy/homebrew-tap/blob/main/Casks/${{ needs.verify.outputs.name }}.rb
     permissions:
-      contents: read
-      id-token: write
+      id-token: write # exchange the job's OIDC token for a tap-scoped one
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -241,10 +605,9 @@ jobs:
       # long-lived PAT, federate this job's OIDC token for one scoped to the
       # tap alone and valid for the run (the action revokes it in its post
       # step). The grant is .github/chainguard/<repository name>.sts.yaml in
-      # the tap and trusts exactly this job's subject,
-      # repo:<owner>/<repository>:environment:release: an environment always
-      # overrides the ref in the OIDC subject, and this job only runs once
-      # that environment's reviewer has approved it.
+      # the tap and trusts exactly this job's subject (docs/releasing.md): an
+      # environment always overrides the ref in the OIDC subject, and this
+      # job only runs once that environment's reviewer has approved it.
       - uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
         id: tap-sts
         with:
@@ -256,15 +619,30 @@ jobs:
           repository: justanotherspy/homebrew-tap
           token: ${{ steps.tap-sts.outputs.token }}
           path: homebrew-tap
-          # This job pushes the cask with the checkout's credentials.
+          # This job pushes the cask with the checkout's credentials, and
+          # uploads nothing.
           persist-credentials: true
       - name: Commit and push the cask
         env:
           TAG: ${{ github.ref_name }}
           NAME: ${{ needs.verify.outputs.name }}
+          VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
-          cp "out/$NAME.rb" "homebrew-tap/Casks/$NAME.rb"
+          tap_cask="homebrew-tap/Casks/$NAME.rb"
+          if [ -f "$tap_cask" ]; then
+            current="$(sed -n 's/^[[:space:]]*version "\([^"]*\)".*$/\1/p' "$tap_cask" | head -n 1)"
+            if [ -z "$current" ]; then
+              echo "::error::cannot read the version of Casks/$NAME.rb in the tap"
+              exit 1
+            fi
+            newest="$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)"
+            if [ "$newest" != "$VERSION" ]; then
+              echo "::warning::the tap's cask is already $NAME $current, newer than $VERSION; it is left alone"
+              exit 0
+            fi
+          fi
+          cp "out/$NAME.rb" "$tap_cask"
           cd homebrew-tap
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -276,18 +654,41 @@ jobs:
           git commit -m "chore(cask): $NAME $TAG"
           git push
 
-  # Only once the archives and the cask are in place does the release become
-  # "Latest", so the badge never points at a half-published version.
+  # Only once the assets and the cask are in place does the release become
+  # "Latest", so the badge never points at a half-published version, and
+  # only when it is the highest full (non-pre-release) release, so a late
+  # tag never moves the badge back (`--latest=false` says so explicitly,
+  # since GitHub may otherwise pick the newly published release). A
+  # rejected pre-release does not count. Immutability still allows
+  # changing these two flags. A private repository has no cask, so it is
+  # promoted straight after `seal`.
   promote:
     name: mark latest
-    needs: [build, publish]
+    needs: [seal, publish]
+    if: ${{ !cancelled() && needs.seal.result == 'success' && (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && github.event.repository.private)) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      contents: write
+      contents: write # change the release's pre-release and latest flags
     steps:
-      - env:
+      - name: Clear the pre-release flag, and mark Latest if it is the highest
+        env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
+          # Full releases only: a rejected pre-release never became Latest, so
+          # it does not hold this one back. This release is still a
+          # pre-release here, so it is added by hand.
+          published="$(gh release list --repo "$GITHUB_REPOSITORY" \
+            --exclude-drafts --exclude-pre-releases --limit 1000 \
+            --json tagName --jq '.[].tagName')"
+          highest="$(printf '%s\n%s\n' "$published" "$TAG" \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+          latest=true
+          if [ "$highest" != "$TAG" ]; then
+            latest=false
+            echo "::warning::$highest is a newer release than $TAG, so $TAG is not marked Latest"
+          fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --draft=false --prerelease=false --latest
+            --prerelease=false --latest="$latest"

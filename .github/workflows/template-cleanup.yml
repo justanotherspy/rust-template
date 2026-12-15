@@ -3,45 +3,63 @@ name: Template Cleanup
 # One-shot workflow that initializes a repository generated from
 # justanotherspy/rust-template. It renames the crate, binary, library and
 # env-var prefix to match the new repository, points CODEOWNERS at the new
-# owner, strips the template-only doc blocks, and opens a pull request with
-# the result. It never runs on the template itself (the job `if` below), and
-# it no-ops once the repository has been initialized.
+# owner (under an organization, at the account that generated the
+# repository), strips the template-only doc blocks, and opens a pull request
+# with the result. It never runs on the template itself (the job `if` below),
+# and it no-ops once the repository has been initialized.
 #
 # Why a pull request instead of a push to main:
 #
 #   * GitHub refuses any push from an Actions token that creates, updates or
 #     deletes a file under `.github/workflows/`, and `workflows` is not a
 #     permission `GITHUB_TOKEN` can be granted. So the rewrite skips that
-#     directory, and nothing under it names the template (except the guards
-#     that compare against it, which is what they are for).
+#     directory, and nothing under it names the template (except this job,
+#     whose guards compare against it, which is what they are for).
 #   * A pull request works on a protected default branch, and gives you a
 #     diff to review before the rename lands.
 #
 # Because this workflow cannot delete itself, the pull request asks you to
-# delete it by hand. Until you do, it stays a cheap no-op.
+# delete it by hand. Until you do, it stays a cheap no-op. The pull request
+# also lists the one-time settings a template cannot carry, starting with
+# scripts/repo-settings.sh.
 #
-# Optional: set a `TEMPLATE_CLEANUP_TOKEN` secret to a PAT with `repo` +
-# `workflow` scope before generating the repository. When present it is used
-# instead of `GITHUB_TOKEN`, this workflow deletes itself in the pull request,
-# and the pull request's CI runs (GitHub does not run workflows for pull
-# requests opened by `GITHUB_TOKEN`).
+# Optional: add a `TEMPLATE_CLEANUP_TOKEN` secret to the new repository, then
+# re-run this workflow from the Actions tab. Make it a fine-grained personal
+# access token limited to that one repository, with Contents, Pull requests
+# and Workflows set to read and write, and a short expiry (7 days, say). When
+# present it is used instead of `GITHUB_TOKEN`, this workflow deletes itself
+# in the pull request, and the pull request's CI runs (GitHub does not run
+# workflows for pull requests opened by `GITHUB_TOKEN`). Nothing needs it
+# after the merge, so the pull request then asks you to delete the secret and
+# revoke the token.
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
+
+# Runs queue rather than cancel: a run cut short could leave a half-pushed
+# branch behind.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+# Nothing here needs the Actions cache, so no job may read or write it.
+cache-mode: none
 
 jobs:
   cleanup:
     if: github.repository != 'justanotherspy/rust-template'
     name: Initialize from template
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      contents: write
-      pull-requests: write
+      contents: write # push the initialization branch
+      pull-requests: write # open the pull request
+    env:
+      TEMPLATE_FULL: justanotherspy/rust-template
     steps:
       # This one-shot job pushes the rewritten tree back on a branch, so the
       # checkout keeps its credentials.
@@ -56,7 +74,6 @@ jobs:
       - name: Check whether initialization is needed
         id: check
         env:
-          TEMPLATE_FULL: justanotherspy/rust-template
           REPO_FULL: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -71,8 +88,8 @@ jobs:
           # A crate name is ASCII letters, digits, `-` and `_`, and does not
           # start with a digit. Fail loudly rather than write a broken crate.
           REPO_NAME="${REPO_FULL#*/}"
-          if ! printf '%s' "$REPO_NAME" | grep -Eq '^[A-Za-z][A-Za-z0-9_-]*$'; then
-            echo "::error::'$REPO_NAME' is not a valid crate name; rename the repository or initialize by hand (README § Using this template)"
+          if [[ ! "$REPO_NAME" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]]; then
+            echo "::error::'$REPO_NAME' is not a valid crate name; rename the repository or initialize by hand (README.md, Using this template)"
             exit 1
           fi
           echo "needed=true" >> "$GITHUB_OUTPUT"
@@ -82,15 +99,24 @@ jobs:
         env:
           REPO_FULL: ${{ github.repository }}
           REPO_OWNER: ${{ github.repository_owner }}
+          # `User` or `Organization`, and the account that started this run
+          # (the one that generated the repository, on its first push).
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          ACTOR: ${{ github.actor }}
           HAS_PAT: ${{ secrets.TEMPLATE_CLEANUP_TOKEN != '' }}
+          # Re-sorting Cargo.lock needs no nightly: the runner's stable cargo
+          # does it, so the toolchain rust-toolchain.toml names is never
+          # downloaded.
+          RUSTUP_TOOLCHAIN: stable
         run: |
           set -euo pipefail
           REPO_NAME="${REPO_FULL#*/}"
-          TEMPLATE_FULL="justanotherspy/rust-template"
-          TEMPLATE_NAME="rust-template"
+          TEMPLATE_NAME="${TEMPLATE_FULL#*/}"
 
           # Text files containing <pattern>, minus .git and target/, minus
-          # everything under .github/workflows/ (see the header).
+          # everything under .github/workflows/ (see the header). Hidden
+          # directories (.claude, .devcontainer, .vscode, .cargo) are
+          # included.
           matching() {
             grep -rlI --exclude-dir=.git --exclude-dir=target "$1" . \
               | grep -v '^\./\.github/workflows/' || true
@@ -110,20 +136,37 @@ jobs:
           snake() { printf '%s' "$1" | tr '-' '_'; }
           upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | tr -c 'A-Z0-9' '_'; }
 
-          # 1. The full repository path (URLs, the release guard in docs).
-          rewrite "$TEMPLATE_FULL" "$REPO_FULL"
-
-          # 2. The crate and binary name, then the library name and the
-          #    env-var prefix, most specific first.
+          # 1. Park every spelling behind a placeholder, then fill the
+          #    placeholders in. Rewriting in place would rewrite a new name
+          #    that contains the template's name a second time
+          #    (acme/rust-template-demo would end as ...-demo-demo). The
+          #    full repository path goes first: it contains the bare name.
+          rewrite "$TEMPLATE_FULL" '@@TEMPLATE_FULL@@'
           if [ "$REPO_NAME" != "$TEMPLATE_NAME" ]; then
-            rewrite "$TEMPLATE_NAME" "$REPO_NAME"
-            rewrite "$(snake "$TEMPLATE_NAME")" "$(snake "$REPO_NAME")"
-            rewrite "$(upper "$TEMPLATE_NAME")" "$(upper "$REPO_NAME")"
+            # The crate and binary name, the library name and the env-var
+            # prefix.
+            rewrite "$TEMPLATE_NAME" '@@TEMPLATE_NAME@@'
+            rewrite "$(snake "$TEMPLATE_NAME")" '@@TEMPLATE_SNAKE@@'
+            rewrite "$(upper "$TEMPLATE_NAME")" '@@TEMPLATE_UPPER@@'
+            rewrite '@@TEMPLATE_NAME@@' "$REPO_NAME"
+            rewrite '@@TEMPLATE_SNAKE@@' "$(snake "$REPO_NAME")"
+            rewrite '@@TEMPLATE_UPPER@@' "$(upper "$REPO_NAME")"
           fi
+          rewrite '@@TEMPLATE_FULL@@' "$REPO_FULL"
+          # No file path carries the name, so nothing needs a `git mv`; keep
+          # it that way (CLAUDE.md, "This repository is the template").
 
-          # 3. CODEOWNERS follows the new owner.
+          # 3. CODEOWNERS follows the new owner. A code owner is a user or a
+          #    team, never an organization, so under one it names the account
+          #    that generated the repository, and the pull request asks for a
+          #    better owner.
           if [ -f .github/CODEOWNERS ]; then
-            sed -i "s#@justanotherspy#@${REPO_OWNER}#g" .github/CODEOWNERS
+            if [ "$OWNER_TYPE" = User ]; then
+              code_owner="$REPO_OWNER"
+            else
+              code_owner="$ACTOR"
+            fi
+            sed -i "s#@justanotherspy#@${code_owner}#g" .github/CODEOWNERS
           fi
 
           # 4. Strip the template-only doc blocks, then squeeze the blank
@@ -143,8 +186,8 @@ jobs:
           #    also proves the renamed manifest parses.
           cargo update --workspace
 
-          # 6. Remove this one-shot workflow; only a PAT with the `workflow`
-          #    scope may.
+          # 6. Remove this one-shot workflow; only a token with the Workflows
+          #    permission may.
           if [ "$HAS_PAT" = "true" ]; then
             git rm -f .github/workflows/template-cleanup.yml
           fi
@@ -155,11 +198,19 @@ jobs:
           GH_TOKEN: ${{ secrets.TEMPLATE_CLEANUP_TOKEN || secrets.GITHUB_TOKEN }}
           HAS_PAT: ${{ secrets.TEMPLATE_CLEANUP_TOKEN != '' }}
           REPO_FULL: ${{ github.repository }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          ACTOR: ${{ github.actor }}
+          # The numeric ids in the repository's OIDC subject, for the tap's
+          # trust policy below.
+          REPO_ID: ${{ github.repository_id }}
+          OWNER_ID: ${{ github.repository_owner_id }}
           BASE: ${{ github.event.repository.default_branch }}
           SERVER_URL: ${{ github.server_url }}
         run: |
           set -euo pipefail
           BRANCH="chore/initialize-from-template"
+          REPO_NAME="${REPO_FULL#*/}"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -170,37 +221,97 @@ jobs:
 
           git checkout -b "$BRANCH"
           git add -A
-          git commit -m "chore: initialize project from rust-template"
+          git commit -m "chore: initialize project from ${TEMPLATE_FULL}"
           # The branch is owned by this workflow; force lets a re-run replace
           # the branch an earlier failed attempt left behind.
           git push --force origin "HEAD:refs/heads/${BRANCH}"
 
           COMPARE_URL="${SERVER_URL}/${REPO_FULL}/compare/${BASE}...${BRANCH}?expand=1"
 
+          # Quoted heredocs keep the Markdown backticks literal; printf adds the
+          # lines that carry a value. Continuation lines sit two spaces in, the
+          # list item's content column, so the fence inside an item stays a fence.
+          body="${RUNNER_TEMP}/pr-body.md"
           {
-            echo "Review and merge this pull request to finish initializing the"
-            echo "repository from the template. It renames the crate, binary,"
-            echo "library and env-var prefix to match \`${REPO_FULL}\` and strips"
-            echo "the template-only documentation."
-            echo
-            echo "Before merging, set \`description\` in \`Cargo.toml\` (it becomes"
-            echo "the Homebrew cask's description) and work through the"
-            echo "*After generating* checklist in the template's README."
+            printf "Merge this pull request to finish initializing \`%s\` from the\n" "$REPO_FULL"
+            cat <<'EOF'
+          template. It renames the crate, binary, library and env-var prefix to
+          match the repository and strips the template-only documentation.
+
+          ### Before merging
+
+          - [ ] Set `description` in `Cargo.toml`: it becomes the Homebrew cask's
+            description.
+          EOF
             if [ "$HAS_PAT" != "true" ]; then
-              echo
-              echo "Two things this workflow could not do, because \`GITHUB_TOKEN\`"
-              echo "may not touch files under \`.github/workflows/\`:"
-              echo
-              echo "1. **Delete \`.github/workflows/template-cleanup.yml\`** in this"
-              echo "   pull request (or right after merging). Left in place it is"
-              echo "   harmless: it sees the repository is initialized and exits."
-              echo "2. **Run CI on this pull request.** GitHub does not run"
-              echo "   workflows for pull requests opened by \`GITHUB_TOKEN\`;"
-              echo "   pushing any commit (the deletion above) triggers them."
+              cat <<'EOF'
+          - [ ] Delete `.github/workflows/template-cleanup.yml` in this pull request:
+            `GITHUB_TOKEN` may not touch workflow files. Left in place it is
+            harmless (it sees the repository is initialized and exits).
+          - [ ] Let CI run: GitHub does not run workflows for pull requests opened
+            by `GITHUB_TOKEN`, so pushing that deletion starts them.
+          EOF
             fi
-          } > "${RUNNER_TEMP}/pr-body.md"
+            if [ "$OWNER_TYPE" != User ]; then
+              printf -- "- [ ] Point \`.github/CODEOWNERS\` at a user or an \`@%s/<team>\` with\n" "$REPO_OWNER"
+              printf "  write access. It names \`@%s\`, who generated the repository, since an\n" "$ACTOR"
+              printf "  organization cannot be a code owner.\n"
+            fi
+            printf '\n### After merging, once\n\n'
+            if [ "$HAS_PAT" = "true" ]; then
+              cat <<'EOF'
+          - [ ] Delete the `TEMPLATE_CLEANUP_TOKEN` secret and revoke the token:
+            nothing needs it after this merge.
+          EOF
+            fi
+            cat <<'EOF'
+          - [ ] As an admin of the repository, with `gh` and `jq`, review
+            `scripts/repo-settings.sh --dry-run`, then run
+            `scripts/repo-settings.sh`. It sets squash-only merging with auto-merge
+            (Renovate merges through it), secret scanning and push protection, the
+            dependency graph with Dependabot alerts, private vulnerability
+            reporting, actions pinned to full commit SHAs, a read-only workflow
+            token, the rulesets in `.github/rulesets/`, the `release` environment
+            and immutable releases. Run it after this merge: the `main` ruleset
+            requires CI checks this pull request may never report. Settings your
+            plan does not offer are skipped with a warning.
+          - [ ] The `release` environment's reviewer: the script makes the account
+            `gh` is signed in as the required reviewer (`--reviewer <login>` names
+            another). On GitHub Free, Pro and Team, required reviewers work only in
+            public repositories; on a public repository the release workflow
+            refuses to run without one.
+          - [ ] CodeQL default setup off: `codeql.yml` is the advanced setup, and
+            GitHub rejects its results while the default setup is on. The script
+            switches it off; *Settings, Advanced Security* should show no default
+            setup.
+          EOF
+            printf -- "- [ ] To publish the Homebrew cask: add \`.github/chainguard/%s.sts.yaml\`\n" "$REPO_NAME"
+            cat <<'EOF'
+            to [justanotherspy/homebrew-tap](https://github.com/justanotherspy/homebrew-tap)
+            and list the cask in its README. The subject is this repository's
+            immutable OIDC subject, with the numeric owner and repository ids, so a
+            renamed or re-created repository never matches:
+
+            ```yaml
+            issuer: https://token.actions.githubusercontent.com
+          EOF
+            printf '  subject: repo:%s@%s/%s@%s:environment:release\n' \
+              "$REPO_OWNER" "$OWNER_ID" "$REPO_NAME" "$REPO_ID"
+            cat <<'EOF'
+            permissions:
+              contents: write
+            ```
+
+            `docs/releasing.md` (*One-time repository state*) has the details.
+          - [ ] Check that the Renovate app covers this repository: `renovate.json`
+            extends the shared preset.
+          - [ ] Optional, on Windows: `docs/dev-station.md` covers Dev Drive and
+            where a WSL checkout belongs.
+          EOF
+          } > "$body"
 
           if PR_URL="$(gh pr view "$BRANCH" --json url --jq .url 2>/dev/null)"; then
+            gh pr edit "$BRANCH" --body-file "$body" >/dev/null
             echo "Updated existing pull request: ${PR_URL}" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -208,8 +319,8 @@ jobs:
           if PR_URL="$(gh pr create \
             --base "$BASE" \
             --head "$BRANCH" \
-            --title "chore: initialize project from rust-template" \
-            --body-file "${RUNNER_TEMP}/pr-body.md")"; then
+            --title "chore: initialize project from ${TEMPLATE_FULL}" \
+            --body-file "$body")"; then
             echo "Opened pull request: ${PR_URL}" >> "$GITHUB_STEP_SUMMARY"
           else
             # Most likely: "Allow GitHub Actions to create and approve pull
@@ -220,8 +331,10 @@ jobs:
               echo
               echo "Could not open the pull request automatically; most likely"
               echo "\"Allow GitHub Actions to create and approve pull requests\""
-              echo "is disabled. Open it here:"
+              echo "is disabled. Open it here, and paste in the checklist below:"
               echo
               echo "${COMPARE_URL}"
+              echo
+              cat "$body"
             } >> "$GITHUB_STEP_SUMMARY"
           fi

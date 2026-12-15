@@ -1,0 +1,27 @@
+// Shared workspace settings: only what makes the editor agree with the
+// gates (`just check`, `just lint-shell`, `just lint-powershell`). Personal
+// preferences belong in user settings.
+{
+  // The strict clippy set from Cargo.toml, over every target and feature,
+  // as `just clippy` and the rust-lsp plugin for Claude Code run it.
+  "rust-analyzer.check.command": "clippy",
+  "rust-analyzer.check.allTargets": true,
+  "rust-analyzer.cargo.features": "all",
+  "[rust]": {
+    "editor.defaultFormatter": "rust-lang.rust-analyzer",
+    "editor.formatOnSave": true
+  },
+  // .gitattributes keeps every text file LF, Windows included.
+  "files.eol": "\n",
+  "files.watcherExclude": {
+    "**/target/**": true
+  },
+  "search.exclude": {
+    "**/target": true
+  },
+  // `just lint-shell` follows sourced files; run from the root so the
+  // relative source paths resolve.
+  "shellcheck.customArgs": ["--external-sources"],
+  "shellcheck.useWorkspaceRootAsCwd": true,
+  "powershell.scriptAnalysis.settingsPath": "PSScriptAnalyzerSettings.psd1"
+}

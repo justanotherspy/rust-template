@@ -1,5 +1,7 @@
-# Inputs for devenv.nix. rust-overlay provides the nightly toolchain and
-# follows devenv's nixpkgs so the two agree on a system library set.
+# Inputs for devenv.nix (`devenv shell`; docs/dev-station.md). rust-overlay
+# provides the nightly toolchain and follows devenv's nixpkgs so the two
+# agree on a system library set. `devenv update` moves both and writes
+# devenv.lock.
 inputs:
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling

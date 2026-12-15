@@ -1,0 +1,49 @@
+// VS Code Dev Containers and GitHub Codespaces. The image and features are
+// pinned by digest; docs/dev-station.md says how to bump them.
+// Reference: https://containers.dev/implementors/json_reference/
+{
+  "name": "rust-template",
+  // Ubuntu 24.04 with a `vscode` user and passwordless sudo.
+  "image": "mcr.microsoft.com/devcontainers/base:3-noble@sha256:88171bb581e19bbb45db77a16a3a5475e2f9ddce025b044c2e5a69a6a1e24fa1",
+  "features": {
+    // node 2.1.2. Claude Code's feature npm-installs the CLI and would
+    // otherwise bring Node 18 itself.
+    "ghcr.io/devcontainers/features/node@sha256:20ac718cc67e7999a9d3fbb8387f1a3a5d53ecbd41fe7c075ebadb8e9b431b17": {
+      "version": "26"
+    },
+    // claude-code 1.0.5: pins the install script; the CLI is the latest
+    // release and keeps itself updated.
+    "ghcr.io/anthropics/devcontainer-features/claude-code@sha256:cfc2e7d3e9fd3b9b01f8d5cb158508a884c8c0ede2e23ed10f32dea5d4ffe69a": {}
+  },
+  "remoteUser": "vscode",
+  // Claude Code's login, settings and history survive a rebuild only when
+  // both the directory and CLAUDE_CONFIG_DIR point at the volume.
+  "mounts": [
+    "source=claude-code-config-${devcontainerId},target=/home/vscode/.claude,type=volume"
+  ],
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+  },
+  // rustup's directory, for the editor's processes as well as terminals.
+  "remoteEnv": {
+    "PATH": "/home/vscode/.cargo/bin:${containerEnv:PATH}"
+  },
+  // Owns the Claude Code volume, then the toolchain and every tool `just ci`
+  // uses: about ten minutes the first time, since the cargo tools compile.
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  // No --cap-add=NET_ADMIN egress firewall: see docs/dev-station.md.
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tamasfe.even-better-toml",
+        "vadimcn.vscode-lldb",
+        "anthropic.claude-code",
+        "editorconfig.editorconfig",
+        "nefrob.vscode-just-syntax",
+        "timonwong.shellcheck",
+        "github.vscode-github-actions"
+      ]
+    }
+  }
+}

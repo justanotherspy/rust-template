@@ -1,16 +1,25 @@
-# cargo-deny: supply-chain policy for the dependency graph (`make deny`, and
-# the `deny` job in CI). Reference: https://embarkstudios.github.io/cargo-deny/
+# cargo-deny: supply-chain policy for the dependency graph (`just deny`, part
+# of `just ci` and `just audit`, and the daily advisories workflow).
+# cargo-deny rejects unknown keys, so a typo here fails the check rather than
+# silently weakening it. Reference: https://embarkstudios.github.io/cargo-deny/
 
 [graph]
 all-features = true
 
-# RustSec advisories: every vulnerability, unmaintained or unsound crate
-# fails the check. Ignore one only with its id and a reason.
+# RustSec advisories. Every vulnerability fails the check, and so does an
+# unmaintained or unsound crate anywhere in the graph (cargo-deny's default
+# looks only at direct dependencies). Ignore an advisory only with its id, a
+# reason and an expiry, so the exception comes back for review:
+#   ignore = [{ id = "RUSTSEC-0000-0000", reason = "...", expiry = "P90D" }]
 [advisories]
+unmaintained = "all"
+unsound = "all"
 yanked = "deny"
+unused-ignored-advisory = "deny"
 ignore = []
 
-# Licences a dependency may carry. Add to the list deliberately.
+# Licences a dependency may carry. Add to the list deliberately; anything not
+# listed is denied.
 [licenses]
 allow = [
   "Apache-2.0",
@@ -22,16 +31,24 @@ allow = [
   "Unicode-3.0",
   "Zlib",
 ]
-confidence-threshold = 0.9
+confidence-threshold = 0.93
 # The list is a policy, not an inventory: an allowance nothing uses yet is fine.
 unused-allowed-license = "allow"
 
 [bans]
+# Duplicate versions cost build time and binary size, not safety: warn, and
+# leave the dev-only graph (criterion) out of it.
 multiple-versions = "warn"
+multiple-versions-include-dev = false
+# A `*` version requirement is never acceptable. cargo-deny's parser defaults
+# this to allow, whatever the docs say, so it is set explicitly.
 wildcards = "deny"
+allow-wildcard-paths = false
+highlight = "all"
 
 # Crates come from crates.io only: no git dependencies, no other registry.
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -1,0 +1,134 @@
+name: Bootstrap
+
+# Smoke test for the dev-station scripts: a fresh machine runs
+# scripts/setup.sh (or scripts/setup.ps1) and then `just check`. Bare Ubuntu
+# containers stand in for a new Linux or WSL install (no sudo, no curl, no
+# git, no Rust), the hosted macOS and Windows runners for those platforms.
+# Not a required check: it runs when the scripts change, and weekly, since
+# what they download moves under them.
+on:
+  pull_request:
+    paths:
+      - scripts/setup.sh
+      - scripts/setup.ps1
+      - rust-toolchain.toml
+      - justfile
+      - .github/workflows/bootstrap.yml
+      - .devcontainer/**
+  schedule:
+    - cron: "29 7 * * 6"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# A fresh machine has no cache, and neither does this test.
+cache-mode: none
+
+env:
+  CARGO_TERM_COLOR: always
+
+# The containers are pinned by the digest of their multi-arch image index;
+# Renovate refreshes the digests. A bare image has no git, so actions/checkout
+# downloads the commit through the REST API instead of cloning it, which is
+# all these jobs need (setup.sh installs git for later).
+jobs:
+  ubuntu-24-04:
+    name: ubuntu 24.04 (setup.sh --all)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read # check out the scripts to run
+    container:
+      image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/setup.sh
+      - run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >>"$GITHUB_PATH"
+      - run: just check
+      # The CI tools on top, built from crates.io source.
+      - run: bash scripts/setup.sh --all
+      - run: just doctor
+
+  ubuntu-26-04:
+    name: ubuntu 26.04 (setup.sh)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read # check out the scripts to run
+    container:
+      image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/setup.sh
+      - run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >>"$GITHUB_PATH"
+      - run: just check
+
+  macos:
+    name: macos (setup.sh)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read # check out the scripts to run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/setup.sh
+      - run: echo "${CARGO_HOME:-$HOME/.cargo}/bin" >>"$GITHUB_PATH"
+      - run: just check
+
+  # x64 runs the script under Windows PowerShell 5.1, the shell a fresh
+  # Windows 11 has, and adds -All; arm64 runs it under PowerShell 7.
+  windows:
+    name: ${{ matrix.runner }} (setup.ps1, ${{ matrix.shell }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read # check out the scripts to run
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            shell: powershell
+            all: true
+          - runner: windows-11-arm
+            shell: pwsh
+            all: false
+    env:
+      SETUP_SHELL: ${{ matrix.shell }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          & $env:SETUP_SHELL -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1
+          exit $LASTEXITCODE
+      - run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $cargoHome 'bin')
+      - run: just check
+      # The CI tools on top, built from crates.io source.
+      - if: matrix.all
+        run: |
+          & $env:SETUP_SHELL -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1 -All
+          exit $LASTEXITCODE
+      - if: matrix.all
+        run: just doctor

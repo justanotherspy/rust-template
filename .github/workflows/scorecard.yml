@@ -1,0 +1,65 @@
+name: Scorecard
+
+# OpenSSF Scorecard: scores the repository's supply-chain practices (pinned
+# dependencies, token permissions, branch rules, signed releases, ...), puts
+# the findings in code scanning, and publishes the score to api.scorecard.dev
+# for the README badge.
+#
+# Publishing holds this workflow to Scorecard's restrictions, which is why it
+# looks the way it does: no workflow-level env, defaults or write
+# permissions; only the scorecard job holds id-token: write; that job runs on
+# a GitHub-hosted Ubuntu runner with no env, defaults, container or services,
+# and only allowlisted actions (no run steps). A workflow that breaks one is
+# rejected by the API. Scorecard only scores the default branch, and only
+# public repositories can publish, so the job skips everything else.
+on:
+  # Reruns when classic branch protection changes (the Branch-Protection
+  # check); ruleset changes are picked up by the next scheduled run.
+  branch_protection_rule:
+  # Keeps the Maintained check current.
+  schedule:
+    - cron: "23 5 * * 3"
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# The job uses no cache, so it may neither read nor write one (Scorecard's
+# own example sets this too).
+cache-mode: none
+
+jobs:
+  analysis:
+    name: scorecard
+    if: ${{ github.event.repository.default_branch == github.ref_name && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # check out the code
+      actions: read # read the workflows' runs and settings
+      security-events: write # upload the results to code scanning
+      id-token: write # sign the results published to api.scorecard.dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      # The raw results, for a look at a run without code scanning access.
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+      - if: ${{ always() }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: results.sarif

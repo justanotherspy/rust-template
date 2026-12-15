@@ -8,8 +8,8 @@ repository = "https://github.com/justanotherspy/rust-template"
 readme = "README.md"
 keywords = ["cli"]
 categories = ["command-line-utilities"]
-# Releases ship as GitHub release archives and a Homebrew cask (CLAUDE.md
-# § Release process). Flip this and add a crates.io job to publish there too.
+# Releases ship as GitHub release archives and a Homebrew cask
+# (docs/releasing.md). Flip this and add a crates.io job to publish there too.
 publish = false
 
 [dependencies]
@@ -17,7 +17,7 @@ clap = { version = "4.6.7", features = ["derive", "env"] }
 color-eyre = "0.6.5"
 
 [dev-dependencies]
-# Statistics-driven benchmarks behind `cargo bench` (benches/, `make bench`).
+# Statistics-driven benchmarks behind `cargo bench` (benches/, `just bench`).
 criterion = { version = "=0.8.2", features = ["html_reports"] }
 
 # criterion brings its own `main`, so the libtest harness is off.
@@ -60,3 +60,6 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+# Integer overflow aborts instead of wrapping in release builds too: the lints
+# already ban unchecked arithmetic, and this catches what they cannot see.
+overflow-checks = true

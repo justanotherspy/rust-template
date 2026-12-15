@@ -2,5 +2,116 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "local>justanotherspy/renovate"
+  ],
+  "rust-toolchain": {
+    "description": "rust-toolchain.toml rolls with the latest nightly. A dated nightly there is the escape hatch from a broken one (CLAUDE.md, Toolchain), and this manager would move it forward again every day",
+    "enabled": false
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Tool versions in the setup scripts: a `# renovate: datasource=<ds> depName=<name>` comment directly above `NAME_VERSION=1.2.3` (bash) or `$NameVersion = '1.2.3'` (PowerShell). Hash-pinned downloads carry no comment and are bumped by hand with their hashes. Versioning is semver unless the comment names one: crate versioning would read 0.22.3 as the range ^0.22.3 and never offer its patch releases",
+      "managerFilePatterns": [
+        "scripts/*.sh",
+        "scripts/*.ps1"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-zA-Z0-9._-]+?) depName=(?<depName>[^\\s]+?)(?: packageName=(?<packageName>[^\\s]+?))?(?: versioning=(?<versioning>[^\\s]+?))?(?: extractVersion=(?<extractVersion>[^\\s]+?))?(?: registryUrl=(?<registryUrl>[^\\s]+?))?[ \\t]*\\r?\\n[ \\t]*[A-Z][A-Z0-9_]*_VERSION=[\"']?(?<currentValue>[^\"'\\s]+)",
+        "# renovate: datasource=(?<datasource>[a-zA-Z0-9._-]+?) depName=(?<depName>[^\\s]+?)(?: packageName=(?<packageName>[^\\s]+?))?(?: versioning=(?<versioning>[^\\s]+?))?(?: extractVersion=(?<extractVersion>[^\\s]+?))?(?: registryUrl=(?<registryUrl>[^\\s]+?))?[ \\t]*\\r?\\n[ \\t]*\\$[A-Za-z][A-Za-z0-9]*Version[ \\t]*=[ \\t]*[\"'](?<currentValue>[^\"'\\s]+)[\"']"
+      ],
+      "versioningTemplate": "{{#if versioning}}{{{versioning}}}{{else}}semver{{/if}}"
+    },
+    {
+      "customType": "regex",
+      "description": "TruffleHog's scanner image: the action runs `<image>:<version>`, and `version` is a tag@digest. The match starts at the `image:` line, never at the action's `uses:` line, so this update and the github-actions manager's never edit the same text in their shared pull request",
+      "managerFilePatterns": [
+        "/(^|/)\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "image: ghcr\\.io/trufflesecurity/trufflehog[ \\t]*\\r?\\n[ \\t]+version: [\"']?(?<currentValue>[0-9][^@\"'\\s]*)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/trufflesecurity/trufflehog"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Keep the dev container's base image pinned by digest: docker:pinDigests, from config:best-practices, leaves the devcontainer manager out",
+      "matchManagers": [
+        "devcontainer"
+      ],
+      "matchDepTypes": [
+        "image"
+      ],
+      "pinDigests": true
+    },
+    {
+      "description": "Dev container features are pinned by digest alone, with the version in a comment beside each, so Renovate moves them to the digest of their `latest` tag, which can be a new major version. Review those by hand and update the comment",
+      "matchManagers": [
+        "devcontainer"
+      ],
+      "matchDepTypes": [
+        "feature"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Each bootstrap.yml container tests one Ubuntu release on purpose (24.04 is what `wsl --install -d Ubuntu-24.04` gives): refresh their digests, never move them to another release. A new LTS gets a job of its own",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "container"
+      ],
+      "matchDepNames": [
+        "ubuntu"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "A digest-only update of a pinned action means its tag now points at other code: the maintainer reviews it instead of the preset automerging it",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "action",
+        "workflow"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "A new action release waits seven days before Renovate proposes it, time for a compromised release to be caught; non-major ones then automerge, as the preset says. github-tags gives every release a date (its tag's commit date), so nothing waits forever",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "action",
+        "workflow"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "TruffleHog's action and the scanner image it runs travel in one pull request, merged by hand. GHCR publishes no release dates, so the image cannot wait out a release age (with timestamps required it would wait forever): internalChecksFilter none proposes the newest release of both at once instead of the image alone while the action waits, and renovate/stability-days shows when the action's release is seven days old",
+      "matchDepNames": [
+        "trufflesecurity/trufflehog",
+        "ghcr.io/trufflesecurity/trufflehog"
+      ],
+      "groupName": "trufflehog",
+      "internalChecksFilter": "none",
+      "automerge": false
+    }
   ]
 }

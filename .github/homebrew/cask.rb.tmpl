@@ -14,14 +14,15 @@ cask "@@NAME@@" do
     end
   end
 
+  # Static musl builds: they run on any Linux distribution, whatever its glibc.
   on_linux do
     on_intel do
       sha256 "@@SHA_X86_64_LINUX@@"
-      url "https://github.com/@@REPO@@/releases/download/v#{version}/@@NAME@@-x86_64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/@@REPO@@/releases/download/v#{version}/@@NAME@@-x86_64-unknown-linux-musl.tar.gz"
     end
     on_arm do
       sha256 "@@SHA_AARCH64_LINUX@@"
-      url "https://github.com/@@REPO@@/releases/download/v#{version}/@@NAME@@-aarch64-unknown-linux-gnu.tar.gz"
+      url "https://github.com/@@REPO@@/releases/download/v#{version}/@@NAME@@-aarch64-unknown-linux-musl.tar.gz"
     end
   end
 
@@ -40,9 +41,12 @@ cask "@@NAME@@" do
   # flag makes Gatekeeper block them as "from an unidentified developer."
   # Strip com.apple.quarantine so the binary runs after install.
   # must_succeed: false: the attribute is absent when installed with
-  # --no-quarantine, and xattr -d errors on a missing attribute.
-  # `{{staged_path}}` is a Homebrew install-step token, not Ruby
-  # interpolation (CLAUDE.md § Release process).
+  # --no-quarantine, and xattr -d errors on a missing attribute. It also
+  # swallows a wrong path, so check a real install (not just `brew fetch`) at
+  # the first release's approval gate (docs/releasing.md):
+  # `xattr -p com.apple.quarantine "$(brew --prefix)/bin/@@NAME@@"` must
+  # answer "No such xattr". `{{staged_path}}` is a Homebrew install-step
+  # token, not Ruby interpolation.
   postflight_steps do
     on_macos do
       run "/usr/bin/xattr",
